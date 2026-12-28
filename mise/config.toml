@@ -3,7 +3,8 @@ experimental = true
 self_update.auto = true
 
 [tools]
-odin = "latest"
+# macOS gets Odin from Homebrew, next to an ols built from the same release.
+odin = { version = "latest", os = ["linux"] }
 lua = "latest"
 lua-language-server = "latest"
 node = "lts"

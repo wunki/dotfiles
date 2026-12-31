@@ -230,7 +230,7 @@ repo-sync status             # sync state, conflicts, and differences with Git
 repo-sync remove tonen       # stop syncing; the files stay on both sides
 ```
 
-A repository has the same place below `~/Code` on every computer: `~/Code/bitebottom/site` here is `~/Code/bitebottom/site` everywhere. One from outside `~/Code` goes directly into it. The other commands use only its own name, `site`, so two repositories with the same name can't both sync.
+A repository has the same place on every computer: `~/Code/bitebottom/site` here is `~/Code/bitebottom/site` on every Mac, and `~/code/bitebottom/site` on `sam`. One from outside `~/Code` goes directly into it. The other commands use only its own name, `site`, so two repositories with the same name can't both sync.
 
 `add` also changes three settings in the repository's own Git config, so that Git on two computers can share one `.git`: `core.checkStat`, `core.trustctime` and `gc.pruneExpire`. `remove` leaves those and `.stignore` in place. If another computer still shares the repository, don't delete its files on `sam`: that deletes them there too. To get it back, move the local copy away and run `repo-sync join`. If no computer shares it any more, move or delete its files on `sam`, then `add` it again.
 

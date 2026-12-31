@@ -52,7 +52,7 @@ func deviceID(call api) (string, error) {
 }
 
 // hubCode is where the hub keeps the repositories. Syncthing there expands "~".
-const hubCode = "~/Code/"
+const hubCode = "~/code/"
 
 func managedFolders(call api) ([]folder, error) {
 	var folders []folder

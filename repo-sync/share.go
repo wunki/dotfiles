@@ -51,9 +51,9 @@ func add(dir string) error {
 	return reportEnvFiles(repo)
 }
 
-// placeBelowCode returns where a repository goes below ~/Code on the hub, and on
-// every computer that joins: the same place as here. A repository from outside
-// ~/Code goes directly into it.
+// placeBelowCode returns the place of a repository below ~/Code, such as
+// "bitebottom/site". It is the same on every computer, and below hubCode on the
+// hub. A repository from outside ~/Code goes directly into it.
 func placeBelowCode(repo string) string {
 	place, err := filepath.Rel(filepath.Join(os.Getenv("HOME"), "Code"), repo)
 	if err != nil || place == "." || !filepath.IsLocal(place) {
@@ -95,12 +95,12 @@ If another computer shares it, run "repo-sync join %s" to get it here.
 If an earlier add stopped halfway, run "repo-sync remove %s" and try again`, side.where, name, name, name)
 		}
 	}
-	existing, err := onHub(fmt.Sprintf(`ls -A "$HOME/Code/%s" 2>/dev/null || true`, place), "")
+	existing, err := onHub("ls -A "+hubCode+place+" 2>/dev/null || true", "")
 	if err != nil {
 		return err
 	}
 	if len(existing) > 0 {
-		return fmt.Errorf("~/Code/%s on %s already has files in it; move or delete them there first", place, hub)
+		return fmt.Errorf("%s on %s already has files in it; move or delete them there first", hubCode+place, hub)
 	}
 	return nil
 }

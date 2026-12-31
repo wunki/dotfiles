@@ -50,9 +50,6 @@ func join(name string) error {
 	}
 
 	if err := receiveEverything(name, repo); err != nil {
-		if errors.Is(err, errWrongPassword) {
-			return errors.Join(err, undoJoin(name, repo))
-		}
 		return err
 	}
 	if err := localAPI("PATCH", "config/folders/"+url.PathEscape(name), map[string]string{"type": "sendreceive"}, nil); err != nil {
@@ -68,26 +65,9 @@ func join(name string) error {
 	return nil
 }
 
-// errWrongPassword needs the join undone at once: until then Syncthing drops the
-// whole connection to the hub, and no other repository syncs either.
-var errWrongPassword = fmt.Errorf(`this computer has another password than the one that encrypted the repository. Compare them, by running this on both:
-  security find-generic-password -s %[1]s -w
-Delete the wrong one and join again to enter the right one:
-  security delete-generic-password -s %[1]s`, keychainItem)
-
 // startOver explains the way out when running join again can't help.
 func startOver(name, reason string) error {
 	return fmt.Errorf("%s: %s. Run \"repo-sync remove %s\", move ~/Code/%s away if it is still there, and join again", name, reason, name, name)
-}
-
-func undoJoin(name, repo string) error {
-	if err := unshare(name); err != nil {
-		return err
-	}
-	if err := os.Remove(filepath.Join(repo, ".stignore")); err != nil {
-		return err
-	}
-	return os.Remove(repo) // fails, and so deletes nothing, when files are left
 }
 
 func notShared(name string) error {
@@ -121,12 +101,6 @@ func startJoin(there folder, repo string) error {
 	if err != nil {
 		return err
 	}
-	password := ""
-	if there.Type == encryptedType {
-		if password, err = encryptionPassword(); err != nil {
-			return err
-		}
-	}
 	if err := saveGlobalRules(); err != nil {
 		return err
 	}
@@ -147,7 +121,7 @@ func startJoin(there folder, repo string) error {
 	}
 	if err := localAPI("POST", "config/folders", folder{
 		ID: there.ID, Label: there.ID + managedLabel, Path: repo, Type: joining, MarkerName: ".stignore",
-		Devices: []folderDevice{{DeviceID: me}, {DeviceID: hubID, EncryptionPassword: password}},
+		Devices: []folderDevice{{DeviceID: me}, {DeviceID: hubID}},
 	}, nil); err != nil {
 		if undo := hubAPI("PATCH", path, map[string][]folderDevice{"devices": others}, nil); undo != nil {
 			err = fmt.Errorf("%w; and %s still shares it with this computer: %w", err, hub, undo)
@@ -177,8 +151,7 @@ func waitUntilReceived(name string) error {
 	if err != nil {
 		return err
 	}
-	start := time.Now()
-	last, lastChange, lastReport := missing{}, start, start
+	last, lastChange, lastReport := missing{}, time.Now(), time.Now()
 	for {
 		need, err := stillMissing(name, me)
 		if err != nil {
@@ -186,9 +159,6 @@ func waitUntilReceived(name string) error {
 		}
 		if need.Items == 0 && !need.Busy {
 			return nil
-		}
-		if err := passwordRefused(start); err != nil {
-			return err
 		}
 		if need != last || need.Busy {
 			last, lastChange = need, time.Now()
@@ -241,24 +211,4 @@ func stillMissing(name, me string) (missing, error) {
 		return missing{}, err
 	}
 	return missing{Items: there.NeedItems + there.NeedDeletes, Bytes: there.NeedBytes, Changed: here.ChangedHere}, nil
-}
-
-// passwordRefused returns errWrongPassword when Syncthing lost a connection
-// over it after since. Syncthing reports that nowhere but in its events.
-func passwordRefused(since time.Time) error {
-	var events []struct {
-		Time time.Time `json:"time"`
-		Data struct {
-			Error string `json:"error"`
-		} `json:"data"`
-	}
-	if err := localAPI("GET", "events?since=0&timeout=1&events=DeviceDisconnected", nil, &events); err != nil {
-		return err
-	}
-	for _, e := range events {
-		if e.Time.After(since) && strings.Contains(e.Data.Error, "different encryption passwords") {
-			return errWrongPassword
-		}
-	}
-	return nil
 }

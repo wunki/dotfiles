@@ -15,8 +15,8 @@ import (
 
 var folderName = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
 
-func add(args []string) error {
-	repo, encrypted, err := parseAdd(args)
+func add(dir string) error {
+	repo, err := filepath.Abs(dir)
 	if err != nil {
 		return err
 	}
@@ -32,13 +32,6 @@ func add(args []string) error {
 	if err := checkNameIsFree(name); err != nil {
 		return err
 	}
-	password := ""
-	if encrypted {
-		if password, err = encryptionPassword(); err != nil {
-			return err
-		}
-	}
-
 	if err := saveGlobalRules(); err != nil {
 		return err
 	}
@@ -50,32 +43,11 @@ func add(args []string) error {
 	if _, err := writeStignore(repo); err != nil {
 		return err
 	}
-	if err := share(repo, name, password); err != nil {
+	if err := share(repo, name); err != nil {
 		return err
 	}
-
-	note := "readable there"
-	if encrypted {
-		note = "encrypted there"
-	}
-	fmt.Printf("%s now syncs with %s, %s.\n", name, hub, note)
+	fmt.Printf("%s now syncs with %s.\n", name, hub)
 	return reportEnvFiles(repo)
-}
-
-func parseAdd(args []string) (repo string, encrypted bool, err error) {
-	dir := "."
-	for _, arg := range args {
-		switch {
-		case arg == "--encrypted":
-			encrypted = true
-		case !strings.HasPrefix(arg, "-") && dir == ".":
-			dir = arg
-		default:
-			return "", false, fmt.Errorf("add does not understand %q\n\n%s", arg, usage)
-		}
-	}
-	repo, err = filepath.Abs(dir)
-	return repo, encrypted, err
 }
 
 // checkRepository refuses what repo-sync can't share safely.
@@ -121,16 +93,10 @@ If an earlier add stopped halfway, run "repo-sync remove %s" and try again`, sid
 	return nil
 }
 
-// share adds the folder to Syncthing here and on the hub. An empty password
-// means that the hub can read the files. The order matters twice:
-//
-// The first scan here comes before the hub knows the folder. Otherwise another
-// computer could join, and take the half-scanned repository for the whole one.
-//
-// The hub knows the folder before this computer shares it. Syncthing announces
-// the password once, when sharing starts, and a hub without the folder would
-// miss it and never store a file.
-func share(repo, name, password string) error {
+// share adds the folder to Syncthing here and then on the hub. The hub gets it
+// only after the first scan here is done. Until then another computer could
+// join, and would take the half-scanned repository for the whole one.
+func share(repo, name string) error {
 	me, err := deviceID(localAPI)
 	if err != nil {
 		return err
@@ -139,14 +105,13 @@ func share(repo, name, password string) error {
 	if err != nil {
 		return err
 	}
-	path := "config/folders/" + url.PathEscape(name)
-
 	// With .stignore as the marker, Syncthing stops the moment the rules are
 	// gone, for example after "git clean -x". Otherwise it would send everything.
-	if err := localAPI("POST", "config/folders", folder{
+	shared := folder{
 		ID: name, Label: name + managedLabel, Path: repo, MarkerName: ".stignore",
-		Devices: []folderDevice{{DeviceID: me}},
-	}, nil); err != nil {
+		Devices: []folderDevice{{DeviceID: me}, {DeviceID: hubID}},
+	}
+	if err := localAPI("POST", "config/folders", shared, nil); err != nil {
 		return err
 	}
 	fmt.Printf("Reading %s...\n", name)
@@ -154,24 +119,12 @@ func share(repo, name, password string) error {
 	if err == nil {
 		err = localAPI("POST", "db/scan?folder="+url.QueryEscape(name), nil, nil)
 	}
+	if err == nil {
+		shared.Path, shared.MarkerName = "~/Code/"+name, "" // no .stignore there
+		err = hubAPI("POST", "config/folders", shared, nil)
+	}
 	if err != nil {
-		return errors.Join(err, localAPI("DELETE", path, nil, nil))
-	}
-
-	hubType := "sendreceive"
-	if password != "" {
-		hubType = encryptedType
-	}
-	if err := hubAPI("POST", "config/folders", folder{
-		ID: name, Label: name + managedLabel, Path: "~/Code/" + name, Type: hubType,
-		Devices: []folderDevice{{DeviceID: hubID}, {DeviceID: me}},
-	}, nil); err != nil {
-		return errors.Join(err, localAPI("DELETE", path, nil, nil))
-	}
-
-	both := []folderDevice{{DeviceID: me}, {DeviceID: hubID, EncryptionPassword: password}}
-	if err := localAPI("PATCH", path, map[string][]folderDevice{"devices": both}, nil); err != nil {
-		return errors.Join(err, unshare(name))
+		return errors.Join(err, localAPI("DELETE", "config/folders/"+url.PathEscape(name), nil, nil))
 	}
 	return nil
 }

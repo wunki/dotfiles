@@ -20,9 +20,7 @@ const (
 	usage = `Usage: repo-sync <command>
 
   setup           Connect Syncthing on this computer to ` + hub + `.
-  add [--encrypted] [PATH]
-                  Sync a repository through ` + hub + `, which can read it unless
-                  you say --encrypted.
+  add [PATH]      Sync a repository through ` + hub + `.
   join NAME       Fetch a repository that another computer added, into ~/Code.
   status          Show sync state, and compare it with what git tracks.
   refresh         Rebuild all ignore rules now. Run it after changing your
@@ -47,8 +45,10 @@ func run(args []string) error {
 	switch {
 	case command == "setup" && len(args) == 0:
 		return setup()
-	case command == "add":
-		return add(args)
+	case command == "add" && len(args) == 0:
+		return add(".")
+	case command == "add" && len(args) == 1:
+		return add(args[0])
 	case command == "join" && len(args) == 1:
 		return join(args[0])
 	case command == "remove" && len(args) == 1:

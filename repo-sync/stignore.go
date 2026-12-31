@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -93,46 +92,29 @@ func buildStignore(repo string) (string, error) {
 	}
 	translated := orderRules(rules)
 
-	var keep []string
-	folders := map[string]bool{}
-	for {
-		lines := cleanLines(slices.Concat(top, keep, keepFolders(folders), translated))
+	dropped := func(lines []string) ([]string, error) {
 		m, err := newMatcher(lines)
 		if err != nil {
-			return "", err
+			return nil, err
 		}
-		dropped := slices.DeleteFunc(slices.Clone(wanted), func(f string) bool { return !m.ignores(f) })
-		if len(dropped) == 0 {
-			return strings.Join(lines, "\n") + "\n", nil
-		}
-		// Keeping a folder can hide other wanted files in it, so check again.
-		for _, f := range dropped {
-			line := "!/" + escapeGlob(f)
-			if slices.Contains(keep, line) {
-				return "", fmt.Errorf("can't express git's rules for %s in %s", f, repo)
-			}
-			keep = append(keep, line)
-			for dir := path.Dir(f); dir != "."; dir = path.Dir(dir) {
-				if m.ignores(dir) {
-					folders[dir] = true
-				}
-			}
-		}
+		return slices.DeleteFunc(slices.Clone(wanted), func(f string) bool { return !m.ignores(f) }), nil
 	}
-}
-
-// keepFolders keeps ignored folders that hold a wanted file, but nothing else
-// in them. Syncthing loses track of such a folder on an encrypted hub when only
-// the file in it has an exception.
-func keepFolders(folders map[string]bool) []string {
-	deepestFirst := slices.SortedFunc(maps.Keys(folders), func(a, b string) int {
-		return cmp.Or(cmp.Compare(strings.Count(b, "/"), strings.Count(a, "/")), cmp.Compare(a, b))
-	})
-	var lines []string
-	for _, dir := range deepestFirst {
-		lines = append(lines, "/"+escapeGlob(dir)+"/**", "!/"+escapeGlob(dir))
+	lost, err := dropped(cleanLines(slices.Concat(top, translated)))
+	if err != nil {
+		return "", err
 	}
-	return lines
+	var keep []string
+	for _, f := range lost {
+		keep = append(keep, "!/"+escapeGlob(f))
+	}
+	lines := cleanLines(slices.Concat(top, keep, translated))
+	if lost, err = dropped(lines); err != nil {
+		return "", err
+	}
+	if len(lost) > 0 {
+		return "", fmt.Errorf("can't express git's rules for %s in %s", lost[0], repo)
+	}
+	return strings.Join(lines, "\n") + "\n", nil
 }
 
 // cleanLines drops repeated lines and protects what Syncthing's parser would

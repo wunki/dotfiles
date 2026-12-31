@@ -7,7 +7,6 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"encoding/pem"
-	"errors"
 	"fmt"
 	"math/big"
 	"net"
@@ -30,11 +29,9 @@ type fakeSyncthing struct {
 	folders  []folder
 	scans    []string
 	failPost bool
-	refused  bool // the hub rejects this computer's encryption password
 	events   func(since string) string
 	status   func() string
 	scan     func()
-	post     func()
 }
 
 func (s *fakeSyncthing) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -60,10 +57,6 @@ func (s *fakeSyncthing) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		json.NewEncoder(w).Encode(s.devices)
 	case route == "GET system/connections":
 		fmt.Fprint(w, `{"connections":{"HUB":{"connected":true}}}`)
-	case route == "GET events" && s.refused:
-		fmt.Fprint(w, `[{"time":"2999-01-01T00:00:00Z","data":{"error":"handling cluster-config: different encryption passwords used"}}]`)
-	case route == "GET events":
-		fmt.Fprint(w, `[]`)
 	case route == "GET events/disk":
 		fmt.Fprint(w, s.events(r.URL.Query().Get("since")))
 	case route == "POST db/scan":
@@ -76,9 +69,6 @@ func (s *fakeSyncthing) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if err := json.NewDecoder(r.Body).Decode(&f); err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
-		}
-		if s.post != nil {
-			s.post()
 		}
 		s.folders = append(s.folders, f)
 	case strings.HasPrefix(route, "DELETE config/folders/"):
@@ -130,7 +120,6 @@ func startFakes(t *testing.T) (local, hub *fakeSyncthing) {
 	write(filepath.Join(home, state, "config.xml"), fmt.Sprintf(config, strings.TrimPrefix(local.URL, "http://"), "ME"), 0o600)
 	write(filepath.Join(hubHome, state, "config.xml"), fmt.Sprintf(config, "gui.sock", "HUB"), 0o600)
 	write(filepath.Join(bin, "ssh"), "#!/bin/sh\nfor last; do :; done\nexport HOME="+hubHome+"\neval \"$last\"\n", 0o755)
-	write(filepath.Join(bin, "security"), "#!/bin/sh\necho \"${PASSWORD-test-password}\"\n", 0o755)
 
 	socket, err := net.Listen("unix", filepath.Join(hubHome, state, "gui.sock"))
 	if err != nil {
@@ -146,33 +135,6 @@ func startFakes(t *testing.T) (local, hub *fakeSyncthing) {
 		t.Fatal(err)
 	}
 	return local, hub
-}
-
-func TestAddEncryptsOnlyWhenAsked(t *testing.T) {
-	for _, encrypted := range []bool{false, true} {
-		local, hub := startFakes(t)
-		args := []string{"add", newRepo(t, map[string]string{"x": ""})}
-		if encrypted {
-			args = append(args, "--encrypted")
-		}
-		if err := run(args); err != nil {
-			t.Fatal(err)
-		}
-		if got := hub.folders[0].Type == encryptedType; got != encrypted {
-			t.Errorf("hub stores it encrypted = %v, want %v", got, encrypted)
-		}
-		if got := local.folders[0].Devices[1].EncryptionPassword != ""; got != encrypted {
-			t.Errorf("this computer encrypts it = %v, want %v", got, encrypted)
-		}
-		for _, d := range hub.folders[0].Devices {
-			if d.EncryptionPassword != "" {
-				t.Error("the hub was given the password")
-			}
-		}
-		if local.folders[0].MarkerName != ".stignore" {
-			t.Error("Syncthing would keep running without .stignore")
-		}
-	}
 }
 
 // Files must not leave this computer before join has the ignore rules.
@@ -212,10 +174,10 @@ func TestJoinSendsNothingBeforeTheRulesAreThere(t *testing.T) {
 
 // startJoinTest shares "proj" on the hub. Its files arrive with the first
 // status call here, after which nothing is missing.
-func startJoinTest(t *testing.T, hubType string) (local, hub *fakeSyncthing, repo string) {
+func startJoinTest(t *testing.T) (local, hub *fakeSyncthing, repo string) {
 	t.Helper()
 	local, hub = startFakes(t)
-	hub.folders = []folder{{ID: "proj", Label: "proj" + managedLabel, Type: hubType, Devices: []folderDevice{{DeviceID: "HUB"}}}}
+	hub.folders = []folder{{ID: "proj", Label: "proj" + managedLabel, Devices: []folderDevice{{DeviceID: "HUB"}}}}
 	repo = filepath.Join(os.Getenv("HOME"), "Code", "proj")
 	local.status = func() string {
 		git(".", "init", "-q", repo)
@@ -225,7 +187,7 @@ func startJoinTest(t *testing.T, hubType string) (local, hub *fakeSyncthing, rep
 }
 
 func TestJoinWorksAgainAfterAFailure(t *testing.T) {
-	local, hub, _ := startJoinTest(t, "sendreceive")
+	local, hub, _ := startJoinTest(t)
 	local.failPost = true
 	if err := run([]string{"join", "proj"}); err == nil || len(hub.folders[0].Devices) != 1 {
 		t.Error("join reported success, or the hub still shares with this computer:", err)
@@ -237,7 +199,7 @@ func TestJoinWorksAgainAfterAFailure(t *testing.T) {
 }
 
 func TestJoinContinuesWhereItStopped(t *testing.T) {
-	local, _, repo := startJoinTest(t, "sendreceive")
+	local, _, repo := startJoinTest(t)
 	os.MkdirAll(repo, 0o755)
 	os.WriteFile(filepath.Join(repo, ".stignore"), []byte(stignoreHeader+"\n"), 0o644)
 	os.WriteFile(filepath.Join(repo, "arrived"), nil, 0o644)
@@ -247,20 +209,6 @@ func TestJoinContinuesWhereItStopped(t *testing.T) {
 	}
 	if err := run([]string{"join", "proj"}); err != nil || local.folders[0].Type != "sendreceive" {
 		t.Error("join did not finish:", err)
-	}
-}
-
-// Until the join is undone, a wrong password stops every other repository too.
-func TestJoinUndoesItselfAfterAWrongPassword(t *testing.T) {
-	local, hub, repo := startJoinTest(t, encryptedType)
-	hub.folders[0].Devices = append(hub.folders[0].Devices, folderDevice{DeviceID: "OTHER"})
-	local.refused = true
-	local.status = func() string { return `{"state":"idle"}` }
-	if err := run([]string{"join", "proj"}); !errors.Is(err, errWrongPassword) {
-		t.Error("the wrong password was not reported:", err)
-	}
-	if _, err := os.Stat(repo); err == nil || len(local.folders) != 0 || len(hub.folders[0].Devices) != 2 {
-		t.Error("the join was not undone")
 	}
 }
 
@@ -275,18 +223,6 @@ func TestJoinKeepsExistingFiles(t *testing.T) {
 	}
 	if len(local.folders) != 0 || len(hub.folders[0].Devices) != 0 {
 		t.Error("join changed something")
-	}
-}
-
-// An empty password tells Syncthing not to encrypt.
-func TestAddRefusesAnEmptyPassword(t *testing.T) {
-	local, hub := startFakes(t)
-	t.Setenv("PASSWORD", "")
-	if err := run([]string{"add", "--encrypted", newRepo(t, map[string]string{"x": ""})}); err == nil {
-		t.Error("add accepted an empty password")
-	}
-	if len(local.folders)+len(hub.folders) != 0 {
-		t.Error("the repository is shared without encryption")
 	}
 }
 
@@ -318,25 +254,22 @@ func TestAddUndoesItselfWhenTheHubFails(t *testing.T) {
 }
 
 // Another computer that joins before the first scan is done gets half of the
-// repository. And a hub that gets the folder after sharing started here never
-// hears the encryption password, and stores nothing.
-func TestAddScansThenTellsTheHubThenShares(t *testing.T) {
+// repository, and git there shows the rest as deleted.
+func TestAddSharesOnlyAfterTheFirstScan(t *testing.T) {
 	local, hub := startFakes(t)
 	local.scan = func() {
 		if len(hub.folders) != 0 {
 			t.Error("the hub has the folder before the scan is done")
 		}
 	}
-	hub.post = func() {
-		if len(local.scans) == 0 || len(local.folders[0].Devices) != 1 {
-			t.Error("this computer did not scan, or shared before the hub has the folder")
-		}
-	}
 	if err := run([]string{"add", newRepo(t, map[string]string{"x": ""})}); err != nil {
 		t.Fatal(err)
 	}
-	if len(hub.folders) != 1 || len(local.folders[0].Devices) != 2 {
-		t.Error("the repository is not shared")
+	if len(local.scans) != 1 || len(hub.folders) != 1 {
+		t.Errorf("scans = %v, folders on the hub = %v", local.scans, hub.folders)
+	}
+	if local.folders[0].MarkerName != ".stignore" {
+		t.Error("Syncthing would keep running without .stignore")
 	}
 }
 

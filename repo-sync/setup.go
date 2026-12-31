@@ -25,9 +25,6 @@ type device struct {
 	DeviceID  string   `json:"deviceID"`
 	Name      string   `json:"name"`
 	Addresses []string `json:"addresses"`
-	// Syncthing 2.2.0 gives a new folder's password to the first connection
-	// only, so an encrypted folder never finishes over several.
-	NumConnections int `json:"numConnections"`
 }
 
 // setup connects the Syncthing that runs on this computer to the hub over
@@ -83,10 +80,10 @@ Install the Syncthing app, open it, let it start at login, and run setup again:
 	if err := forgetOldHub(hubID); err != nil {
 		return err
 	}
-	if err := localAPI("POST", "config/devices", device{hubID, hub, hubOptions.ListenAddresses, 1}, nil); err != nil {
+	if err := localAPI("POST", "config/devices", device{hubID, hub, hubOptions.ListenAddresses}, nil); err != nil {
 		return err
 	}
-	if err := hubAPI("POST", "config/devices", device{myID, me.Name, []string{address}, 1}, nil); err != nil {
+	if err := hubAPI("POST", "config/devices", device{myID, me.Name, []string{address}}, nil); err != nil {
 		return err
 	}
 	if err := waitForHub(); err != nil {

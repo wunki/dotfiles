@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
@@ -21,11 +20,8 @@ import (
 	"time"
 )
 
-const keychainItem = "repo-sync-encryption"
-
 type folderDevice struct {
-	DeviceID           string `json:"deviceID"`
-	EncryptionPassword string `json:"encryptionPassword,omitempty"`
+	DeviceID string `json:"deviceID"`
 }
 
 // folder holds the settings this tool sets. Syncthing fills in the rest from
@@ -43,9 +39,6 @@ type folder struct {
 // managedLabel ends the label of every folder that repo-sync added. Nothing
 // inside the repository could mark it: "git clean -x" deletes it.
 const managedLabel = " (repo-sync)"
-
-// encryptedType makes the hub store a folder without being able to read it.
-const encryptedType = "receiveencrypted"
 
 // api sends one request to a Syncthing instance. body and reply may be nil.
 type api func(method, path string, body, reply any) error
@@ -221,79 +214,4 @@ curl -sS --fail-with-body -X %s -H "@$header" --unix-socket "$state/gui.sock" %s
 		return err
 	}
 	return decode(text, reply)
-}
-
-// encryptionPassword returns the one password shared by all encrypted
-// repositories. The first computer creates it in the macOS Keychain, and every
-// other one asks for it.
-func encryptionPassword() (string, error) {
-	password, err := keychainPassword()
-	if password != "" || err != nil {
-		return password, err
-	}
-	exists, err := passwordExists()
-	if err != nil {
-		return "", err
-	}
-	// Either way, security gets the password through stdin, which keeps it out
-	// of the process list.
-	var create *exec.Cmd
-	if exists {
-		fmt.Printf(`This computer needs the encryption password. On a computer that has it, run:
-  security find-generic-password -s %s -w
-and paste the result here, twice. If no computer has one, enter a new long password.
-`, keychainItem)
-		create = exec.Command("security", "add-generic-password", "-a", "repo-sync", "-s", keychainItem, "-w")
-		create.Stdin, create.Stdout = os.Stdin, os.Stdout
-	} else {
-		create = exec.Command("security", "-i")
-		create.Stdin = strings.NewReader(fmt.Sprintf("add-generic-password -a repo-sync -s %s -w %s\n", keychainItem, rand.Text()+rand.Text()))
-	}
-	create.Stderr = os.Stderr
-	if err := create.Run(); err != nil {
-		return "", fmt.Errorf("store %s in the Keychain: %w", keychainItem, err)
-	}
-	password, err = keychainPassword()
-	if err == nil && password == "" {
-		err = fmt.Errorf("store %s in the Keychain: it is not there afterwards", keychainItem)
-	}
-	if err == nil && !exists {
-		fmt.Printf("Created an encryption password in the Keychain, named %s.\n", keychainItem)
-	}
-	return password, err
-}
-
-// keychainPassword returns "" when the Keychain has no password yet. A stored
-// empty password is an error, because Syncthing takes it for "don't encrypt".
-func keychainPassword() (string, error) {
-	cmd := exec.Command("security", "find-generic-password", "-s", keychainItem, "-w")
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	out, err := cmd.Output()
-	if exit, ok := errors.AsType[*exec.ExitError](err); ok && exit.ExitCode() == 44 { // no such item
-		return "", nil
-	}
-	if err != nil {
-		return "", fmt.Errorf("read %s from the Keychain: %w: %s", keychainItem, err, bytes.TrimSpace(stderr.Bytes()))
-	}
-	password := strings.TrimSpace(string(out))
-	if password == "" {
-		return "", fmt.Errorf("the password %[1]s in the Keychain is empty; delete it with \"security delete-generic-password -s %[1]s\" and try again", keychainItem)
-	}
-	return password, nil
-}
-
-// passwordExists reports whether another computer may already have the
-// password: one is set up besides this one and the hub, or the hub stores an
-// encrypted repository.
-func passwordExists() (bool, error) {
-	var devices []device
-	if err := hubAPI("GET", "config/devices", nil, &devices); err != nil {
-		return false, err
-	}
-	folders, err := managedFolders(hubAPI)
-	if err != nil {
-		return false, err
-	}
-	return len(devices) > 2 || slices.ContainsFunc(folders, func(f folder) bool { return f.Type == encryptedType }), nil
 }

@@ -225,7 +225,7 @@ repo-sync remove tonen       # stop syncing; the files stay on both sides
 
 What Git ignores stays local. That includes most `.env` files, and `repo-sync add` lists the ones it leaves behind. Syncthing reads ignore rules differently from Git, so `repo-sync` writes a `.stignore` from every `.gitignore` in the repository. A background job rewrites it when a `.gitignore` changes, here or on another computer, and logs to `~/Library/Logs/repo-sync.log`. When `.stignore` is deleted, for example by `git clean -x`, Syncthing stops until the job has restored it. A file that reached `sam` before a rule ignored it stays there until you delete it. After a change to the global gitignore, run `repo-sync refresh`.
 
-`sam` can read what you add. With `repo-sync add --encrypted`, it stores the repository without being able to read it. The password is in the macOS Keychain as `repo-sync-encryption`, and every other computer asks for it the first time it needs it. This protects the files on `sam`, but any program on my Tailscale network can read the password from a Mac's admin page.
+Tailscale and Syncthing encrypt everything on its way. `sam` stores the repositories as ordinary files, so whoever gets into `sam` can read them.
 
 `add` refuses repositories with submodules or other repositories inside. One that you clone inside later stops syncing within seconds, and `status` names it, but files sent before that stay on `sam`, even ones its own `.gitignore` ignores.
 
@@ -250,7 +250,6 @@ repo-sync join tonen         # fetch a repository into ~/Code/tonen
 | Listen address | `tcp://<Tailscale IP>:22000` | Only Tailscale can reach it |
 | Global and local discovery, relays, NAT traversal | Off | No traffic outside Tailscale |
 | Device address | `tcp://<Tailscale IP of the other side>:22000` | Discovery is off |
-| Device `numConnections` | `1` on both sides | Syncthing 2.2.0 gives a new folder's password to the first connection only, so an encrypted repository never finishes its first sync over several |
 | Folder default `fsWatcherDelayS` | `0.3` | Sends a change after 0.3 seconds, not 10 |
 | Folder default `pullerDelayS` | `0.1` | Fetches a change after 0.1 seconds, not 1 |
 | Folder default versioning, on `sam` only | Staggered, 30 days | Keeps replaced and deleted files in `.stversions` |

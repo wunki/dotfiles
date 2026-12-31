@@ -56,6 +56,7 @@ make auto-suspend   # desktop suspend timer
 | CLI tools | Bat, btop, Delta, eza, fzf, Hunk, Lazygit, and mise |
 | AI tools | Cendre theme for Codex and Pi, and image paste over SSH |
 | Linux system | keyd remaps, Apple Studio Display access, and automatic suspend |
+| Shared repositories | `repo-sync`, which keeps chosen Git repositories the same on every computer |
 | Scripts | Tool installers, Neovim URL handling, Wake-on-LAN, and desktop suspend helpers |
 
 ### Theme
@@ -95,6 +96,9 @@ make pi
 
 # Scripts in ~/.local/bin
 make bin
+
+# Shared repositories (needs Go and a running Syncthing; not part of `make`)
+make repo-sync
 ```
 
 If `~/.config/btop` is a real directory and not a symlink, `make btop` backs it up before it replaces it. `make delta` enables Delta with Cendre for normal Git diffs. It also adds `git hdiff` and `git hshow`, which open a review in Hunk. If the legacy global `diff.external=difft` override is present, the target removes it. LazyGit keeps its own Difftastic command.
@@ -204,6 +208,43 @@ Copy an image in CleanShot X. Then press `Ctrl-h Shift-I` inside the remote tmux
 The Mac daemon listens only on `127.0.0.1:18339`. SSH exposes it on the loopback interface of the remote. The token in `~/.cache/cc-clip/session.token` authenticates each request. cc-clip does not select the server. The SSH `Host` block creates the tunnel, and the `cc-clip paste` process writes the file on the remote host that runs it.
 
 Keep an SSH connection open while you use the binding. A tmux session can survive a disconnect, but the reverse tunnel cannot. The first live SSH connection owns port `18339`. A second connection can report `remote port forwarding failed for listen port 18339` and still use the tunnel of the first connection.
+
+## Shared repositories
+
+`repo-sync` keeps the Git repositories I pick the same on every computer, uncommitted work included. [Syncthing](https://syncthing.net) copies the files over Tailscale, and `sam`, a server that is always on, sits in the middle.
+
+```bash
+repo-sync add ~/Code/tonen   # start syncing a repository
+repo-sync status             # sync state, conflicts, and differences with Git
+repo-sync remove tonen       # stop syncing; the files stay on both sides
+```
+
+**Use a repository on one computer at a time**, coding agents included, and let `repo-sync status` reach 100% before you switch. `.git` syncs as ordinary files, so two computers that commit at the same moment can damage it. `sam` keeps replaced and deleted files in `.stversions` for 30 days.
+
+What Git ignores stays local. That includes most `.env` files, and `repo-sync add` lists the ones it leaves behind. Syncthing reads ignore rules differently from Git, so `repo-sync` writes a `.stignore` from every `.gitignore` in the repository. A background job rewrites it when a `.gitignore` changes, here or on another computer, and logs to `~/Library/Logs/repo-sync.log`. A file that reached `sam` before a rule ignored it stays there until you delete it. After a change to the global gitignore, run `repo-sync refresh`.
+
+A repository with a `workera-ai` remote is encrypted on `sam`, which can store it but not read it. The password is in the macOS Keychain as `repo-sync-encryption`; every computer that shares an encrypted repository needs the same one. `--plain` and `--encrypted` override the choice for one repository.
+
+`repo-sync` can't join a repository that another computer already shares, and it refuses repositories with submodules or other repositories inside. Don't accept a shared folder in Syncthing's own page: nothing filters ignored files there.
+
+### Syncthing settings
+
+`make repo-sync` does not configure Syncthing. Each computer needs these settings, and `sam` as a device with that exact name:
+
+| Setting | Value | Reason |
+| --- | --- | --- |
+| Listen address | `tcp://<Tailscale IP>:22000` | Only Tailscale can reach it |
+| Global and local discovery, relays, NAT traversal | Off | No traffic outside Tailscale |
+| Device address | `tcp://<Tailscale IP of the other side>:22000` | Discovery is off |
+| Device `numConnections` | `1` on both sides | Syncthing 2.2.0 gives a new folder's password to the first connection only, so an encrypted repository never finishes its first sync over several |
+| Folder default `fsWatcherDelayS` | `0.3` | Sends a change after 0.3 seconds, not 10 |
+| Folder default `pullerDelayS` | `0.1` | Fetches a change after 0.1 seconds, not 1 |
+
+The admin page on `sam` is a private socket. To open it at `http://127.0.0.1:8385`, forward a port:
+
+```bash
+ssh -N -L 8385:/home/petar/.local/state/syncthing/gui.sock sam
+```
 
 ## Neovim URL handler
 

@@ -12,7 +12,7 @@ APP_TARGETS := fish zsh bat btop delta eza fzf helix ghostty gtk hunk zed sublim
 all: $(APP_TARGETS)
 	@echo "All user-level dotfiles linked."
 
-.PHONY: $(APP_TARGETS) print-% ensure-config-dir setup-clojure-lsp setup-neil setup-neovim setup-ubuntu
+.PHONY: $(APP_TARGETS) repo-sync print-% ensure-config-dir setup-clojure-lsp setup-neil setup-neovim setup-ubuntu
 
 # --- Application configuration ---
 
@@ -222,6 +222,21 @@ bin:
 		fi \
 	done
 	@echo "Bin scripts linked."
+
+# Not part of `make`: only computers that share repositories need this job.
+repo-sync: bin
+	@echo "Building repo-sync..."
+	@cd $(DOTFILES)/repo-sync && go build -o $(HOME)/.local/bin/repo-sync .
+ifeq ($(UNAME),Darwin)
+	@echo "Installing the repo-sync background job..."
+	@mkdir -p $(HOME)/Library/LaunchAgents
+	@ln -fns $(DOTFILES)/launchd/repo-sync-watch.plist $(HOME)/Library/LaunchAgents/dotfiles.repo-sync-watch.plist
+	@launchctl bootout gui/$$(id -u)/dotfiles.repo-sync-watch 2>/dev/null || true
+	@launchctl bootstrap gui/$$(id -u) $(HOME)/Library/LaunchAgents/dotfiles.repo-sync-watch.plist
+	@echo "repo-sync job running. Log: ~/Library/Logs/repo-sync.log"
+else
+	@echo "The repo-sync background job is only set up for macOS."
+endif
 
 # Agent instructions, skills, and Pi config live in petar-skills, which links
 # itself. Only the Cendre theme wiring for Codex and Pi stays here.

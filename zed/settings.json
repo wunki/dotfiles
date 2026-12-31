@@ -2,13 +2,13 @@
   "markdown_preview": {
     "font_size": 12.0
   },
-  "buffer_font_family": "JetBrains Mono",
+  "buffer_font_family": "Comic Code Ligatures",
   "buffer_font_weight": 300,
   "buffer_font_features": {
     "calt": true,
     "ss03": true
   },
-  "buffer_font_size": 12.0,
+  "buffer_font_size": 11.0,
   "agent_ui_font_size": 13.0,
   "agent_buffer_font_size": 11.0,
   "context_servers": {

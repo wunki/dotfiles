@@ -32,3 +32,5 @@ java = "latest"
 # The agent instructions use ast-grep for structural code search on every machine.
 ast-grep = "latest"
 usage = "latest"
+typst = "latest"
+pandoc = "latest"

@@ -18,9 +18,9 @@ import (
 // continues.
 const joining = "receiveonly"
 
-// join fetches a repository that another computer shares, into the same place
-// below ~/Code as on the computer that added it.
-func join(name string) error {
+// join fetches a repository that another computer shares. An empty dir means the
+// default place.
+func join(name, dir string) error {
 	if err := waitForHub(); err != nil {
 		return err
 	}
@@ -35,14 +35,12 @@ func join(name string) error {
 	if err != nil {
 		return err
 	}
-	// The hub names this place, so make sure that it can't be anywhere else.
-	place, ok := strings.CutPrefix(there.Path, hubCode)
-	if !ok || !filepath.IsLocal(place) {
-		return fmt.Errorf("%s has %s in %q, which is not below %s", hub, name, there.Path, hubCode)
-	}
-	repo := filepath.Join(os.Getenv("HOME"), "Code", place)
+	var repo string
 	switch {
 	case here == nil:
+		if repo, err = placeHere(name, there.Path, dir); err != nil {
+			return err
+		}
 		if err := startJoin(*there, repo); err != nil {
 			return err
 		}

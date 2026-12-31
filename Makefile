@@ -260,6 +260,8 @@ bin:
 repo-sync: bin
 	@echo "Building repo-sync..."
 	@cd $(DOTFILES)/repo-sync && go build -o $(HOME)/.local/bin/repo-sync .
+	@mkdir -p $(CONFIG_DIR)/repo-sync
+	@ln -fns $(DOTFILES)/repo-sync/config $(CONFIG_DIR)/repo-sync/config
 ifeq ($(UNAME),Darwin)
 	@echo "Installing the repo-sync background job..."
 	@mkdir -p $(HOME)/Library/LaunchAgents

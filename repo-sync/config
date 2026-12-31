@@ -1,0 +1,11 @@
+# Settings for repo-sync. "make repo-sync" links this file to
+# ~/.config/repo-sync/config.
+[repo-sync]
+	# The server that is always on. This is its ssh host name.
+	hub = sam
+
+	# Where repositories go, on the Macs and on the server. Subfolders stay the
+	# same. To put one repository somewhere else, name the place yourself:
+	#   repo-sync add ~/Notes ~/notes
+	folder = ~/Code
+	hubFolder = ~/code

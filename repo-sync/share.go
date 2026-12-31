@@ -7,27 +7,28 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
 )
 
-// onlyPlain matches what needs no quoting in a shell command on the hub.
-var onlyPlain = regexp.MustCompile(`^[A-Za-z0-9._/-]+$`)
-
-func add(dir string) error {
-	repo, err := filepath.Abs(dir)
+// add shares the repository in dir. An empty hubPath means the default place.
+func add(dir, hubPath string) error {
+	repo, err := filepath.Abs(dir) // "" is the current directory
 	if err != nil {
 		return err
 	}
-	name, place := filepath.Base(repo), placeBelowCode(repo)
+	name := filepath.Base(repo)
+	place, err := placeOnHub(repo, hubPath)
+	if err != nil {
+		return err
+	}
 
 	// Check both sides before changing anything.
 	if err := waitForHub(); err != nil {
 		return err
 	}
-	if err := checkRepository(repo, place); err != nil {
+	if err := checkRepository(repo); err != nil {
 		return err
 	}
 	if err := checkNameIsFree(name, place); err != nil {
@@ -47,28 +48,14 @@ func add(dir string) error {
 	if err := share(repo, name, place); err != nil {
 		return err
 	}
-	fmt.Printf("%s now syncs with %s.\n", name, hub)
+	fmt.Printf("%s now syncs with %s, in %s there.\n", name, hub, place)
 	return reportEnvFiles(repo)
 }
 
-// placeBelowCode returns the place of a repository below ~/Code, such as
-// "bitebottom/site". It is the same on every computer, and below hubCode on the
-// hub. A repository from outside ~/Code goes directly into it.
-func placeBelowCode(repo string) string {
-	place, err := filepath.Rel(filepath.Join(os.Getenv("HOME"), "Code"), repo)
-	if err != nil || place == "." || !filepath.IsLocal(place) {
-		return filepath.Base(repo)
-	}
-	return place
-}
-
 // checkRepository refuses what repo-sync can't share safely.
-func checkRepository(repo, place string) error {
+func checkRepository(repo string) error {
 	if info, err := os.Stat(filepath.Join(repo, ".git")); err != nil || !info.IsDir() {
 		return fmt.Errorf("%s is not the root of a git repository (linked worktrees can't sync)", repo)
-	}
-	if !onlyPlain.MatchString(place) {
-		return fmt.Errorf("%q can't be a folder on %s; use letters, digits, dot, dash or underscore in every name", place, hub)
 	}
 	_, nested, err := wantedFiles(repo)
 	if err != nil {
@@ -95,12 +82,12 @@ If another computer shares it, run "repo-sync join %s" to get it here.
 If an earlier add stopped halfway, run "repo-sync remove %s" and try again`, side.where, name, name, name)
 		}
 	}
-	existing, err := onHub("ls -A "+hubCode+place+" 2>/dev/null || true", "")
+	existing, err := onHub("ls -A "+place+" 2>/dev/null || true", "")
 	if err != nil {
 		return err
 	}
 	if len(existing) > 0 {
-		return fmt.Errorf("%s on %s already has files in it; move or delete them there first", hubCode+place, hub)
+		return fmt.Errorf("%s on %s already has files in it; move or delete them there first", place, hub)
 	}
 	return nil
 }
@@ -132,7 +119,7 @@ func share(repo, name, place string) error {
 		err = localAPI("POST", "db/scan?folder="+url.QueryEscape(name), nil, nil)
 	}
 	if err == nil {
-		shared.Path, shared.MarkerName = hubCode+place, "" // no .stignore there
+		shared.Path, shared.MarkerName = place, "" // no .stignore there
 		err = hubAPI("POST", "config/folders", shared, nil)
 	}
 	if err != nil {

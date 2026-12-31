@@ -230,7 +230,14 @@ repo-sync status             # sync state, conflicts, and differences with Git
 repo-sync remove tonen       # stop syncing; the files stay on both sides
 ```
 
-A repository has the same place on every computer: `~/Code/bitebottom/site` here is `~/Code/bitebottom/site` on every Mac, and `~/code/bitebottom/site` on `sam`. One from outside `~/Code` goes directly into it. The other commands use only its own name, `site`, so two repositories with the same name can't both sync.
+[`repo-sync/config`](repo-sync/config) sets the server and the default folders: `~/Code` on the Macs and `~/code` on `sam`. Subfolders stay the same, so `~/Code/bitebottom/site` becomes `~/code/bitebottom/site` on `sam`. A repository from outside `~/Code` goes directly into `~/code`. To put one repository somewhere else, name the place:
+
+```bash
+repo-sync add ~/Notes ~/notes    # here ~/Notes, on sam ~/notes
+repo-sync join Notes ~/Notes     # on another Mac
+```
+
+The folders only decide where new repositories go; the ones that already sync stay where they are. The other commands use only a repository's own name, such as `site`, so two with the same name can't both sync.
 
 `add` also changes three settings in the repository's own Git config, so that Git on two computers can share one `.git`: `core.checkStat`, `core.trustctime` and `gc.pruneExpire`. `remove` leaves those and `.stignore` in place. If another computer still shares the repository, don't delete its files on `sam`: that deletes them there too. To get it back, move the local copy away and run `repo-sync join`. If no computer shares it any more, move or delete its files on `sam`, then `add` it again.
 
@@ -249,7 +256,7 @@ The Mac needs Go, Tailscale, this repository, an `ssh sam` that works without a 
 ```bash
 make repo-sync               # build the tool and start the background job
 repo-sync setup              # connect Syncthing to sam
-repo-sync join tonen         # fetch a repository into the same place below ~/Code
+repo-sync join tonen         # fetch a repository into the same subfolder of ~/Code
 ```
 
 `join` refuses a folder that already has files in it, so move an old clone away first. It sends no file contents from the new Mac until the repository is complete and its ignore rules are in place, so don't work in the folder before that. If it stops halfway, run it again. What Git ignores does not come along, so copy `.env` files and install packages yourself. Don't accept a shared folder in Syncthing's own page: nothing filters ignored files there.

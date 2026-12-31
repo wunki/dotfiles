@@ -1,7 +1,7 @@
 // Command repo-sync shares git repositories between computers with Syncthing.
 //
-// Every repository becomes its own Syncthing folder, with the always-on hub
-// ("sam") in the middle. The working files and .git travel; whatever git
+// Every repository becomes its own Syncthing folder, with an always-on server,
+// the hub, in the middle. The working files and .git travel; whatever git
 // ignores stays local. Syncthing can't read .gitignore correctly, so repo-sync
 // turns git's rules into a .stignore file, and "repo-sync watch" rebuilds that
 // file as soon as a .gitignore changes.
@@ -11,25 +11,25 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 )
 
-const (
-	hub = "sam"
+const usage = `Usage: repo-sync <command>
 
-	usage = `Usage: repo-sync <command>
+  setup                 Connect Syncthing on this computer to the hub.
+  add [PATH [HUB-PATH]] Sync a repository through the hub, in the same subfolder
+                        there, or in HUB-PATH.
+  join NAME [PATH]      Fetch a repository that another computer added, into the
+                        same subfolder here, or into PATH.
+  status                Show sync state, and compare it with what git tracks.
+  refresh               Rebuild all ignore rules now. Run it after changing your
+                        global gitignore; .gitignore changes need nothing.
+  remove NAME           Stop syncing a repository. Its files stay on both sides.
+  watch                 Keep ignore rules current. Runs in the background.
 
-  setup           Connect Syncthing on this computer to ` + hub + `.
-  add [PATH]      Sync a repository through ` + hub + `.
-  join NAME       Fetch a repository that another computer added, into the same
-                  place below ~/Code.
-  status          Show sync state, and compare it with what git tracks.
-  refresh         Rebuild all ignore rules now. Run it after changing your
-                  global gitignore; .gitignore changes need nothing.
-  remove NAME     Stop syncing a repository. Its files stay on both sides.
-  watch           Keep ignore rules current. Runs in the background.
+The hub and the default folders are set in ~/.config/repo-sync/config.
 `
-)
 
 func main() {
 	if err := run(os.Args[1:]); err != nil {
@@ -43,15 +43,26 @@ func run(args []string) error {
 		return errors.New("no command given\n\n" + usage)
 	}
 	command, args := args[0], args[1:]
+	arg := func(i int) string { // "" when it is not given
+		if i < len(args) {
+			return args[i]
+		}
+		return ""
+	}
+	// The background job runs without settings, so that a mistake in them can't
+	// stop it from keeping the ignore rules current.
+	if slices.Contains([]string{"setup", "add", "join", "remove", "status"}, command) {
+		if err := loadSettings(); err != nil {
+			return err
+		}
+	}
 	switch {
 	case command == "setup" && len(args) == 0:
 		return setup()
-	case command == "add" && len(args) == 0:
-		return add(".")
-	case command == "add" && len(args) == 1:
-		return add(args[0])
-	case command == "join" && len(args) == 1:
-		return join(args[0])
+	case command == "add" && len(args) <= 2:
+		return add(arg(0), arg(1))
+	case command == "join" && (len(args) == 1 || len(args) == 2):
+		return join(args[0], arg(1))
 	case command == "remove" && len(args) == 1:
 		return remove(args[0])
 	case command == "status" && len(args) == 0:

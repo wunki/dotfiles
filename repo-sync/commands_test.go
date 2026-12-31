@@ -129,6 +129,8 @@ func startFakes(t *testing.T) (local, hub *fakeSyncthing) {
 	hub.Start()
 	t.Cleanup(hub.Close)
 
+	write(filepath.Join(home, ".config/repo-sync/config"), "[repo-sync]\nhub = sam\nfolder = ~/Code\nhubFolder = ~/code\n", 0o644)
+
 	t.Setenv("HOME", home)
 	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
 	if err := saveGlobalRules(); err != nil {
@@ -199,11 +201,12 @@ func TestJoinWorksAgainAfterAFailure(t *testing.T) {
 }
 
 func TestJoinContinuesWhereItStopped(t *testing.T) {
-	local, _, repo := startJoinTest(t)
+	local, hub, repo := startJoinTest(t)
 	os.MkdirAll(repo, 0o755)
 	os.WriteFile(filepath.Join(repo, ".stignore"), []byte(stignoreHeader+"\n"), 0o644)
 	os.WriteFile(filepath.Join(repo, "arrived"), nil, 0o644)
 	local.folders = []folder{{ID: "proj", Label: "proj" + managedLabel, Type: "receiveonly", Path: repo}}
+	hub.folders[0].Path = "~/elsewhere" // the first join named the place here
 	if err := run([]string{"refresh"}); err != nil {
 		t.Error("refresh does not leave the unfinished join alone:", err)
 	}
@@ -240,6 +243,75 @@ func TestRepositoryHasTheSamePlaceOnEveryComputer(t *testing.T) {
 	}
 	if local.folders[0].Path != repo {
 		t.Error("joined into", local.folders[0].Path)
+	}
+}
+
+func TestChosenPlace(t *testing.T) {
+	local, hub := startFakes(t)
+	home := os.Getenv("HOME")
+	repo := newRepo(t, map[string]string{"x": ""})
+	name := filepath.Base(repo)
+	// The shell expands "~" before repo-sync sees it.
+	if err := run([]string{"add", repo, home + "/my/notes"}); err != nil {
+		t.Fatal(err)
+	}
+	if hub.folders[0].Path != "~/my/notes" {
+		t.Error("the hub has it in", hub.folders[0].Path)
+	}
+
+	local.folders = nil
+	if err := run([]string{"join", name}); err == nil {
+		t.Error("join did not ask where to put a repository from outside the default folder")
+	}
+	other := filepath.Join(home, "Notes")
+	local.status = func() string {
+		git(".", "init", "-q", other)
+		return `{"state":"idle","globalFiles":1}`
+	}
+	if err := run([]string{"join", name, other}); err != nil || local.folders[0].Path != other {
+		t.Error("join did not use the chosen place:", err)
+	}
+}
+
+func TestAddRefusesPlacesTheHubShellWouldChange(t *testing.T) {
+	_, hub := startFakes(t)
+	repo := newRepo(t, map[string]string{"x": ""})
+	for _, place := range []string{"notes", "~/a b", "~/$(x)", "/a;b", "~/../x"} {
+		if err := run([]string{"add", repo, place}); err == nil || len(hub.folders) != 0 {
+			t.Errorf("accepted %q", place)
+		}
+	}
+}
+
+// The background job depends on refresh. If a mistake in the settings stopped
+// it, newly ignored files would sync.
+func TestRefreshWorksWithoutSettings(t *testing.T) {
+	startFakes(t)
+	if err := os.Remove(filepath.Join(os.Getenv("HOME"), ".config/repo-sync/config")); err != nil {
+		t.Fatal(err)
+	}
+	if err := run([]string{"refresh"}); err != nil {
+		t.Error(err)
+	}
+	if err := run([]string{"status"}); err == nil || !strings.Contains(err.Error(), ".config/repo-sync/config") {
+		t.Error("the missing settings file was not reported:", err)
+	}
+}
+
+func TestMistakesInTheSettingsAreExplained(t *testing.T) {
+	startFakes(t)
+	file := filepath.Join(os.Getenv("HOME"), ".config/repo-sync/config")
+	for text, want := range map[string]string{
+		"[repo-sync]\nhub = sam\nhubFolder ~/code\n":                  "bad config line 3",
+		"[repo-sync]\nhub = sam\nhubFolder = ~/code\nfolder = Code\n": "has to start with ~/ or /",
+		"[repo-sync]\nhub = sam\nhubFolder = ~/code\nfolder = ~\n":    "has to start with ~/ or /",
+	} {
+		if err := os.WriteFile(file, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := run([]string{"status"}); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%q gives %v", text, err)
+		}
 	}
 }
 

@@ -37,6 +37,7 @@ git clone git@github.com:wunki/dotfiles.git ~/Code/dotfiles
 cd ~/Code/dotfiles
 bin/setup-macos --check   # see what differs
 bin/setup-macos           # xcode, tools, fonts, defaults
+make                      # link the configs and scripts such as mise-pick
 ```
 
 The fonts step installs JetBrains Mono and iA Writer Duospace into `~/Library/Fonts`, because the Zed and terminal configs use them. iA replaced Duospace with iA Writer Duo in 2023, so the script takes Duospace from the last commit of `iaolo/iA-Fonts` that has it. `make zed` also links the `zed` command into `~/.local/bin`.

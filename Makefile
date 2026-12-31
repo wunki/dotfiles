@@ -50,7 +50,7 @@ zsh: eza fzf
 		if [ -d "$$dir/.git" ]; then \
 			git -C "$$dir" pull --quiet --ff-only || echo "  Could not update $$name"; \
 		else \
-			git clone --quiet --depth 1 "$$url" "$$dir" && echo "  Installed $$name"; \
+			git clone --quiet --depth 1 "$$url" "$$dir" && echo "  Installed $$name" || echo "  Could not install $$name"; \
 		fi; \
 	done
 ifeq ($(UNAME),Darwin)

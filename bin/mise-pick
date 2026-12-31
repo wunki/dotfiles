@@ -84,6 +84,6 @@ fi
 printf 'Install now? [y/N] '
 { read -r answer </dev/tty; } 2>/dev/null || answer=""
 case "$answer" in
-  y|Y|yes) setup-macos --only tools ;;
+  y|Y|yes) "${script_dir}/setup-macos" --only tools ;;
   *) echo "Later: setup-macos --only tools" ;;
 esac

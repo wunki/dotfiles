@@ -138,6 +138,11 @@ install_tools() {
     note "no tools are uncommented in macos/mise.toml"
     return
   fi
+  # mise ignores the `os` field of a tool that is named on the command line, so
+  # leave out the Odin that is only for Intel Macs.
+  if [[ "$(uname -m)" != x86_64 ]]; then
+    tools="$(printf '%s\n' "$tools" | grep -vx 'github:odin-lang/Odin' || true)"
+  fi
   # shellcheck disable=SC2086 # one word per tool
   run "$mise_bin" install --yes $tools
   run "$mise_bin" reshim

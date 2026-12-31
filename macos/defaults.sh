@@ -8,7 +8,8 @@
 # value that differs, so rerunning is cheap. `setup-macos --check` lists the
 # values that differ without changing them.
 #
-# Active lines record this machine's setup. Commented lines are suggestions:
+# Active lines apply to every Mac that runs setup-macos, and replace what is
+# set there, such as the pinned Dock apps. Commented lines are suggestions:
 # uncomment the ones you want.
 
 # --- Keyboard ---------------------------------------------------------------

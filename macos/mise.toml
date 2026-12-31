@@ -1,0 +1,53 @@
+# macOS command-line tools, installed by mise. On macOS, `make mise` links
+# this file to ~/.config/mise/conf.d/macos.toml, next to the shared
+# mise/config.toml.
+#
+# Uncommented tools are installed. Commented ones are suggestions:
+# `mise-pick` uncomments what you choose, `mise-pick --remove` comments it out.
+# All of these ship prebuilt binaries for both Intel and Apple silicon.
+
+[tools]
+# --- Needed by mise-pick ----------------------------------------------------
+fzf = "latest"
+
+# --- Used by the shell configs ----------------------------------------------
+# zsh/zshrc and fish/config.fish alias or initialise these; without them the
+# shells lose their aliases, editor, and directory jumping.
+bat = "latest"
+eza = "latest"
+gh = "latest"
+gitu = "latest"
+neovim = "latest"
+tmux = "latest"
+zoxide = "latest"
+
+# --- Languages --------------------------------------------------------------
+# Apple silicon Macs get Odin from Homebrew. Odin stopped publishing
+# macos-amd64 builds after dev-2026-09, so pin that here for Intel Macs.
+# This uses a different tool name because the shared `odin` entry would
+# otherwise hide it. Zed's Odin extension downloads ols itself.
+"github:odin-lang/Odin" = { version = "dev-2026-09", os = ["macos/x64"] }
+# macOS Command Line Tools ships Python 3.9, which breaks Emacs's elisp-autofmt.
+python = "latest"
+
+# --- Shell ------------------------------------------------------------------
+# Fish ships macOS builds only as an app bundle; mise unpacks the shell from it.
+"github:fish-shell/fish-shell" = { version = "latest", asset_pattern = "fish-*.app.zip", strip_components = 1, bin_path = "Contents/Resources/base/usr/local/bin" }
+# direnv = "latest"
+
+# --- CLI tools --------------------------------------------------------------
+fd = "latest"
+ripgrep = "latest"
+uv = "latest"
+"pipx:sqlfluff" = "latest"
+# jq = "latest"
+# lazygit = "latest"
+# difftastic = "latest"
+# shellcheck = "latest"
+# Delta 0.18.2 is the last release with an Intel macOS build.
+# delta = "0.18.2"
+# btop has no macOS builds; bottom is the closest replacement.
+# bottom = "latest"
+
+# --- Development ------------------------------------------------------------
+# helix = "latest"

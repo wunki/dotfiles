@@ -19,14 +19,34 @@ On a clean Ubuntu 26.04 desktop, clone this repository and run the workstation b
 ```bash
 sudo apt update
 sudo apt install --yes git
-git clone https://github.com/wunki/dotfiles.git ~/Code/wunki/dotfiles
-cd ~/Code/wunki/dotfiles
+git clone https://github.com/wunki/dotfiles.git ~/Code/dotfiles
+cd ~/Code/dotfiles
 bin/setup-ubuntu
 ```
 
 If you want to see the planned work first, run `bin/setup-ubuntu --dry-run`. The script installs the core terminal workstation, Neovim, an upstream tmux build under `~/dev/tools/tmux`, the tools that mise manages, the Fish plugins, and the separate `wunki/dot-nvim` configuration. You can run the script again at any time. It does not change the login shell.
 
 Fish comes from its official standalone release. `gh` comes from the official APT repository of GitHub. The bootstrap does not install fonts, terminal emulators, Zed, Sublime Text, Helix, Docker, PostgreSQL, or machine services.
+
+### macOS workstation
+
+Homebrew no longer supports Intel Macs, so the macOS bootstrap doesn't use it. mise installs the command-line tools as prebuilt binaries. GUI apps are installed by hand.
+
+```bash
+git clone git@github.com:wunki/dotfiles.git ~/Code/dotfiles
+cd ~/Code/dotfiles
+bin/setup-macos --check   # see what differs
+bin/setup-macos           # xcode, tools, fonts, defaults
+```
+
+The fonts step installs JetBrains Mono and iA Writer Duospace into `~/Library/Fonts`, because the Zed and terminal configs use them. iA replaced Duospace with iA Writer Duo in 2023, so the script takes Duospace from the last commit of `iaolo/iA-Fonts` that has it. `make zed` also links the `zed` command into `~/.local/bin`.
+
+| File | Contents |
+| --- | --- |
+| `macos/mise.toml` | macOS command-line tools, linked to `~/.config/mise/conf.d/macos.toml` |
+| `macos/defaults.sh` | Keyboard repeat, Dock, Finder, and other `defaults` settings |
+
+In both files, uncommented lines are applied and commented lines are suggestions. `mise-pick` opens the suggested tools in fzf; TAB selects and ENTER uncomments them. `mise-pick --remove` comments tools out again. Run one step with `setup-macos --only tools|fonts|defaults`. The languages in `mise/config.toml` install separately with `mise install`.
 
 `make` applies every user-level target. If you want one tool only, run its target:
 
@@ -138,17 +158,7 @@ Run `tide configure` and select the Lean layout with 16 colors. The terminal the
 
 ### Zsh
 
-Install the external tools and clone the plugins:
-
-```bash
-brew install mise gitu
-
-mkdir -p ~/.zsh
-git clone https://github.com/zsh-users/zsh-autosuggestions.git ~/.zsh/zsh-autosuggestions
-git clone https://github.com/zdharma-continuum/fast-syntax-highlighting.git ~/.zsh/fast-syntax-highlighting
-git clone https://github.com/hlissner/zsh-autopair.git ~/.zsh/zsh-autopair
-git clone https://github.com/sindresorhus/pure.git ~/.zsh/pure
-```
+`make zsh` links the configuration and clones the plugins (Pure, autosuggestions, fast-syntax-highlighting, autopair) into `~/.zsh`; run it again to update them. On macOS, `setup-macos --only tools` installs the tools the config uses (bat, eza, gh, gitu, Neovim, tmux, zoxide) through mise.
 
 ### mise-managed CLIs
 
@@ -198,7 +208,7 @@ Apply the tmux configuration on the remote:
 
 ```bash
 ssh desktop
-cd ~/Code/wunki/dotfiles
+cd ~/Code/dotfiles
 make tmux
 tmux source-file ~/.tmux.conf
 ```

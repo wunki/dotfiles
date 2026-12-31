@@ -12,7 +12,7 @@ APP_TARGETS := fish zsh bat btop delta eza fzf helix ghostty gtk hunk zed sublim
 all: $(APP_TARGETS)
 	@echo "All user-level dotfiles linked."
 
-.PHONY: $(APP_TARGETS) repo-sync print-% ensure-config-dir setup-clojure-lsp setup-neil setup-neovim setup-ubuntu
+.PHONY: $(APP_TARGETS) repo-sync print-% ensure-config-dir setup-clojure-lsp setup-neil setup-neovim setup-ubuntu setup-macos
 
 # --- Application configuration ---
 
@@ -34,9 +34,25 @@ fish: ensure-config-dir
 	@ln -fns $(DOTFILES)/fish $(CONFIG_DIR)/fish
 	@echo "Fish linked. Run 'fisher update' to install the plugins in fish_plugins."
 
+# Plugins that zsh/zshrc sources from ~/.zsh, as <directory>=<repository>.
+ZSH_PLUGINS := \
+	zsh-autosuggestions=https://github.com/zsh-users/zsh-autosuggestions.git \
+	fast-syntax-highlighting=https://github.com/zdharma-continuum/fast-syntax-highlighting.git \
+	zsh-autopair=https://github.com/hlissner/zsh-autopair.git \
+	pure=https://github.com/sindresorhus/pure.git
+
 zsh: eza fzf
 	@echo "Linking zsh configuration..."
 	@ln -fns $(DOTFILES)/zsh/zshrc $(HOME)/.zshrc
+	@mkdir -p $(HOME)/.zsh/cache
+	@for plugin in $(ZSH_PLUGINS); do \
+		name=$${plugin%%=*}; url=$${plugin#*=}; dir="$(HOME)/.zsh/$$name"; \
+		if [ -d "$$dir/.git" ]; then \
+			git -C "$$dir" pull --quiet --ff-only || echo "  Could not update $$name"; \
+		else \
+			git clone --quiet --depth 1 "$$url" "$$dir" && echo "  Installed $$name"; \
+		fi; \
+	done
 ifeq ($(UNAME),Darwin)
 	@ln -fns $(DOTFILES)/zsh/zshrc.mac $(HOME)/.zshrc.mac
 	@echo "ZSH linked (including macOS specific file)."
@@ -139,8 +155,19 @@ hunk: ensure-config-dir
 
 zed: ensure-config-dir
 	@echo "Linking zed configuration..."
+	$(call backup_real_path,$(CONFIG_DIR)/zed,Zed configuration)
 	@ln -fns $(DOTFILES)/zed $(CONFIG_DIR)/zed
+ifeq ($(UNAME),Darwin)
+	@if [ -x "/Applications/Zed.app/Contents/MacOS/cli" ]; then \
+		mkdir -p $(HOME)/.local/bin; \
+		ln -fns "/Applications/Zed.app/Contents/MacOS/cli" $(HOME)/.local/bin/zed; \
+		echo "Zed linked, with the zed command in ~/.local/bin."; \
+	else \
+		echo "Zed linked; install Zed.app to get the zed command."; \
+	fi
+else
 	@echo "Zed linked."
+endif
 
 sublime:
 	@echo "Installing Sublime Text configuration..."
@@ -195,7 +222,13 @@ mise: ensure-config-dir
 	@echo "Linking mise configuration..."
 	@mkdir -p $(CONFIG_DIR)/mise
 	@ln -fns $(DOTFILES)/mise/config.toml $(CONFIG_DIR)/mise/config.toml
+ifeq ($(UNAME),Darwin)
+	@mkdir -p $(CONFIG_DIR)/mise/conf.d
+	@ln -fns $(DOTFILES)/macos/mise.toml $(CONFIG_DIR)/mise/conf.d/macos.toml
+	@echo "Mise linked (including macOS tools)."
+else
 	@echo "Mise linked."
+endif
 
 bin:
 	@echo "Linking bin scripts to ~/.local/bin..."
@@ -339,6 +372,9 @@ endif
 
 setup-ubuntu:
 	@$(DOTFILES)/bin/setup-ubuntu $(ARGS)
+
+setup-macos:
+	@$(DOTFILES)/bin/setup-macos $(ARGS)
 
 setup-neovim: bin
 	@echo "Installing/updating Neovim..."

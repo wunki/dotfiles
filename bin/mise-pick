@@ -1,0 +1,89 @@
+#!/usr/bin/env bash
+# Choose which tools in macos/mise.toml mise installs.
+# Runs under the bash 3.2 that ships with macOS.
+set -euo pipefail
+
+usage() {
+  cat <<'USAGE'
+Usage: mise-pick [--remove | --list]
+
+Uncommented tools in macos/mise.toml are installed; commented ones are
+suggestions. mise-pick shows the suggestions in fzf: TAB selects, ENTER
+uncomments the selection and offers to install it.
+
+Options:
+  -r, --remove  pick installed tools to comment out again
+  -l, --list    print the uncommented tools, one per line
+  -h, --help    show this help
+USAGE
+}
+
+mode="add"
+case "${1:-}" in
+  -r|--remove) mode="remove" ;;
+  -l|--list) mode="list" ;;
+  -h|--help) usage; exit 0 ;;
+  "") ;;
+  *) echo "mise-pick: unknown option: $1" >&2; usage >&2; exit 2 ;;
+esac
+
+script_dir="$(cd -- "$(dirname -- "$(readlink "${BASH_SOURCE[0]}" || echo "${BASH_SOURCE[0]}")")" && pwd)"
+tools_file="$(cd -- "${script_dir}/.." && pwd)/macos/mise.toml"
+export PATH="${HOME}/.local/share/mise/shims:${HOME}/.local/bin:${PATH}"
+
+# Tool keys after [tools]: bare (bat) or quoted ("github:owner/repo").
+key_pattern='("[^"]+"|[A-Za-z0-9_.:@/-]+)[[:space:]]*='
+active_tools() { sed -nE "/^\[tools\]/,/^\[/ s/^${key_pattern}.*/\1/p" "$tools_file" | tr -d '"'; }
+suggested_tools() { sed -nE "/^\[tools\]/,/^\[/ s/^#[[:space:]]*${key_pattern}.*/\1/p" "$tools_file" | tr -d '"'; }
+
+if [[ "$mode" == "list" ]]; then
+  active_tools
+  exit 0
+fi
+
+command -v fzf >/dev/null 2>&1 || { echo "mise-pick: fzf is required; run setup-macos first" >&2; exit 1; }
+
+if [[ "$mode" == "remove" ]]; then
+  candidates="$(active_tools | grep -vx fzf || true)"
+  header="TAB selects, ENTER comments the selection out"
+else
+  candidates="$(suggested_tools)"
+  header="TAB selects, ENTER adds the selection"
+fi
+if [[ -z "$candidates" ]]; then
+  echo "mise-pick: nothing to pick"
+  exit 0
+fi
+
+picked="$(printf '%s\n' "$candidates" |
+  fzf --multi --header="$header" --height=60% --reverse \
+    --preview='mise tool {}' --preview-window=down,6,wrap || true)"
+if [[ -z "$picked" ]]; then
+  echo "mise-pick: nothing selected"
+  exit 0
+fi
+
+while IFS= read -r tool; do
+  # Escape regex characters in the key; match it bare or quoted.
+  escaped="$(printf '%s' "$tool" | sed 's/[][\.*^$/]/\\&/g')"
+  line="^(#[[:space:]]*)?\"?${escaped}\"?[[:space:]]*="
+  if [[ "$mode" == "remove" ]]; then
+    sed -i '' -E "/${line}/ s/^/# /" "$tools_file"
+    echo "  commented out: $tool"
+  else
+    sed -i '' -E "/${line}/ s/^#[[:space:]]*//" "$tools_file"
+    echo "  added: $tool"
+  fi
+done <<<"$picked"
+
+if [[ "$mode" == "remove" ]]; then
+  echo "Nothing was uninstalled; \`mise prune\` removes tools that are no longer listed."
+  exit 0
+fi
+
+printf 'Install now? [y/N] '
+{ read -r answer </dev/tty; } 2>/dev/null || answer=""
+case "$answer" in
+  y|Y|yes) setup-macos --only tools ;;
+  *) echo "Later: setup-macos --only tools" ;;
+esac

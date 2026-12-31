@@ -3,8 +3,9 @@ experimental = true
 self_update.auto = true
 
 [tools]
-# macOS gets Odin from Homebrew, next to an ols built from the same release.
-odin = { version = "latest", os = ["linux"] }
+# Apple silicon Macs get Odin from Homebrew, next to an ols built from the same
+# release. Intel Macs have no Homebrew, so macos/mise.toml pins it for them.
+odin = { version = "latest", os = ["linux", "windows"] }
 lua = "latest"
 lua-language-server = "latest"
 node = "lts"

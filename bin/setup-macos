@@ -1,0 +1,263 @@
+#!/usr/bin/env bash
+# Runs under the bash 3.2 that ships with macOS: no associative arrays,
+# no mapfile, and no "${array[@]}" on arrays that may be empty.
+set -euo pipefail
+
+readonly mise_install_url="https://mise.run"
+readonly jetbrains_mono_version="2.304"
+# iA replaced Duospace with "iA Writer Duo" in 2023; zed/settings.json still
+# uses Duospace, so take it from the last commit that has it.
+readonly ia_fonts_commit="52b7f337f182b9fbfd134a8c072b4246dfe1cb0b"
+
+usage() {
+  cat <<'USAGE'
+Usage: setup-macos [--dry-run] [--check] [--only STEP]
+
+Bootstraps a macOS development machine without Homebrew:
+  xcode     install the Xcode Command Line Tools
+  tools     install mise and the tools in macos/mise.toml
+  fonts     install the fonts the editor and terminal configs use
+  defaults  apply the settings in macos/defaults.sh
+
+Choose tools with `mise-pick`; edit settings in macos/defaults.sh.
+GUI apps are installed by hand.
+The script is safe to rerun.
+
+Options:
+  -n, --dry-run    print the intended work without changing the machine
+  -c, --check      list tools and settings that differ; change nothing
+  -o, --only STEP  run one step: xcode, tools, fonts, or defaults
+  -h, --help       show this help
+USAGE
+}
+
+dry_run=0
+check=0
+only=""
+work_dir=""
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    -n|--dry-run) dry_run=1; shift ;;
+    -c|--check) check=1; dry_run=1; shift ;;
+    -o|--only)
+      [[ $# -ge 2 ]] || { echo "setup-macos: --only needs a step" >&2; exit 2; }
+      only="$2"; shift 2
+      case "$only" in xcode|tools|fonts|defaults) ;; *)
+        echo "setup-macos: unknown step: $only" >&2; exit 2 ;;
+      esac
+      ;;
+    -h|--help) usage; exit 0 ;;
+    *) echo "setup-macos: unknown option: $1" >&2; usage >&2; exit 2 ;;
+  esac
+done
+
+log() { printf '\n==> %s\n' "$*"; }
+note() { printf '    %s\n' "$*"; }
+
+run() {
+  if [[ "$dry_run" -eq 1 ]]; then
+    printf '    +'
+    printf ' %q' "$@"
+    printf '\n'
+  else
+    "$@"
+  fi
+}
+
+wants() { [[ -z "$only" || "$only" == "$1" ]]; }
+
+cleanup() {
+  if [[ -n "$work_dir" && -d "$work_dir" ]]; then
+    rm -rf "$work_dir"
+  fi
+}
+trap cleanup EXIT
+
+ensure_work_dir() {
+  if [[ -z "$work_dir" ]]; then
+    work_dir="$(mktemp -d)"
+  fi
+}
+
+[[ "$(uname -s)" == "Darwin" ]] || { echo "setup-macos: this script is for macOS" >&2; exit 1; }
+[[ "$(id -u)" -ne 0 ]] || { echo "setup-macos: run this as your regular user, not as root" >&2; exit 1; }
+
+script_dir="$(cd -- "$(dirname -- "$(readlink "${BASH_SOURCE[0]}" || echo "${BASH_SOURCE[0]}")")" && pwd)"
+dotfiles_dir="$(cd -- "${script_dir}/.." && pwd)"
+defaults_file="${dotfiles_dir}/macos/defaults.sh"
+mise_pick="${dotfiles_dir}/bin/mise-pick"
+mise_bin="${HOME}/.local/bin/mise"
+export PATH="${HOME}/.local/share/mise/shims:${HOME}/.local/bin:${PATH}"
+
+install_xcode_tools() {
+  log "Xcode Command Line Tools"
+  if xcode-select -p >/dev/null 2>&1; then
+    note "already installed at $(xcode-select -p)"
+    return
+  fi
+  if [[ "$check" -eq 1 ]]; then
+    note "missing"
+    return
+  fi
+  run xcode-select --install
+  if [[ "$dry_run" -eq 0 ]]; then
+    note "Finish the installer dialog, then rerun setup-macos."
+    exit 0
+  fi
+}
+
+install_tools() {
+  log "Command-line tools (mise)"
+  if [[ -x "$mise_bin" ]]; then
+    note "mise $("$mise_bin" --version | awk '{ print $1 }') is installed"
+  elif [[ "$check" -eq 1 ]]; then
+    note "mise is missing"
+    return
+  elif [[ "$dry_run" -eq 1 ]]; then
+    note "install mise at ${mise_bin}"
+  else
+    ensure_work_dir
+    curl -fsSL "$mise_install_url" -o "${work_dir}/install-mise.sh"
+    MISE_INSTALL_PATH="$mise_bin" sh "${work_dir}/install-mise.sh"
+  fi
+
+  if [[ "$check" -eq 1 ]]; then
+    "$mise_bin" ls --missing --global 2>/dev/null | sed 's/^/    /' || true
+    return
+  fi
+
+  # Links mise/config.toml and, on macOS, macos/mise.toml into ~/.config/mise.
+  run make -C "$dotfiles_dir" mise
+
+  # Install only the macOS tools here. The languages in mise/config.toml can
+  # take a long time to build, so `mise install` installs them separately.
+  local tools
+  tools="$("$mise_pick" --list)"
+  if [[ -z "$tools" ]]; then
+    note "no tools are uncommented in macos/mise.toml"
+    return
+  fi
+  # shellcheck disable=SC2086 # one word per tool
+  run "$mise_bin" install --yes $tools
+  run "$mise_bin" reshim
+}
+
+fonts_dir="${HOME}/Library/Fonts"
+
+# font_installed <glob>: true when a matching font file is installed.
+font_installed() {
+  local file
+  for file in "$fonts_dir"/$1 /Library/Fonts/$1; do
+    [[ -e "$file" ]] && return 0
+  done
+  return 1
+}
+
+install_fonts() {
+  local url name
+
+  log "Fonts used by the editor and terminal configs"
+  if font_installed 'JetBrainsMono-*.ttf'; then
+    note "JetBrains Mono is installed"
+  elif [[ "$check" -eq 1 ]]; then
+    note "JetBrains Mono is missing"
+  elif [[ "$dry_run" -eq 1 ]]; then
+    note "download JetBrains Mono ${jetbrains_mono_version} into ${fonts_dir}"
+  else
+    ensure_work_dir
+    url="https://github.com/JetBrains/JetBrainsMono/releases/download/v${jetbrains_mono_version}/JetBrainsMono-${jetbrains_mono_version}.zip"
+    curl -fsSL "$url" -o "${work_dir}/jetbrains-mono.zip"
+    ditto -x -k "${work_dir}/jetbrains-mono.zip" "${work_dir}/jetbrains-mono"
+    mkdir -p "$fonts_dir"
+    cp "${work_dir}"/jetbrains-mono/fonts/ttf/*.ttf "$fonts_dir/"
+    note "installed JetBrains Mono ${jetbrains_mono_version}"
+  fi
+
+  if font_installed 'iAWriterDuospace-*.otf'; then
+    note "iA Writer Duospace is installed"
+  elif [[ "$check" -eq 1 ]]; then
+    note "iA Writer Duospace is missing"
+  elif [[ "$dry_run" -eq 1 ]]; then
+    note "download iA Writer Duospace into ${fonts_dir}"
+  else
+    mkdir -p "$fonts_dir"
+    for name in Regular Bold Italic BoldItalic; do
+      url="https://raw.githubusercontent.com/iaolo/iA-Fonts/${ia_fonts_commit}/iA%20Writer%20Duospace/OTF%20(Mac)/iAWriterDuospace-${name}.otf"
+      curl -fsSL "$url" -o "${fonts_dir}/iAWriterDuospace-${name}.otf"
+    done
+    note "installed iA Writer Duospace"
+  fi
+}
+
+pref_diffs=0
+changed_domains=""
+
+# pref <domain> <key> <type> <value>: write a setting when it differs.
+pref() {
+  local domain="$1" key="$2" type="$3" value="${4:-}"
+  local current want
+
+  current="$(defaults read "$domain" "$key" 2>/dev/null)" || current="(unset)"
+  case "$type" in
+    bool)
+      case "$value" in
+        true) want=1 ;;
+        false) want=0 ;;
+        *) echo "setup-macos: ${domain} ${key}: bool must be true or false" >&2; exit 1 ;;
+      esac
+      ;;
+    empty-array)
+      want="()"
+      current="$(printf '%s' "$current" | tr -d ' \n')"
+      ;;
+    int|float|string) want="$value" ;;
+    *) echo "setup-macos: ${domain} ${key}: unknown type ${type}" >&2; exit 1 ;;
+  esac
+
+  [[ "$current" == "$want" ]] && return 0
+
+  pref_diffs=$((pref_diffs + 1))
+  if [[ "$check" -eq 1 ]]; then
+    note "${domain} ${key}: $(printf '%s' "$current" | tr '\n' ' ') -> ${value:-()}"
+    return 0
+  fi
+
+  if [[ "$type" == "empty-array" ]]; then
+    run defaults write "$domain" "$key" -array
+  else
+    run defaults write "$domain" "$key" "-${type}" "$value"
+  fi
+  changed_domains="${changed_domains} ${domain}"
+}
+
+apply_defaults() {
+  log "macOS settings from macos/defaults.sh"
+  # shellcheck source=../macos/defaults.sh
+  source "$defaults_file"
+
+  if [[ "$pref_diffs" -eq 0 ]]; then
+    note "all settings already match"
+    return
+  fi
+  [[ "$check" -eq 1 ]] && return
+
+  # Restart the processes that cache these settings.
+  case "$changed_domains" in *com.apple.dock*) run killall Dock || true ;; esac
+  case "$changed_domains" in *com.apple.finder*|*com.apple.desktopservices*) run killall Finder || true ;; esac
+  case "$changed_domains" in *com.apple.screencapture*) run killall SystemUIServer || true ;; esac
+  note "Keyboard and global settings take effect after you log out and back in."
+}
+
+wants xcode && install_xcode_tools
+wants tools && install_tools
+wants fonts && install_fonts
+wants defaults && apply_defaults
+
+log "Done"
+if [[ "$dry_run" -eq 1 ]]; then
+  note "No changes were made."
+else
+  note "Choose more tools with: mise-pick"
+  note "Install the languages from mise/config.toml with: mise install"
+fi

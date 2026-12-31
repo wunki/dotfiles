@@ -39,6 +39,13 @@ path+=(
 [[ "$os_name" != "Darwin" ]] && path+=("/opt/nvim/bin")  # Neovim (non-Mac)
 export PATH
 
+# Mise version manager. Activate it before the `$+commands[...]` checks below,
+# because on macOS mise provides bat, eza, gitu, and zoxide.
+if (( $+commands[mise] ))
+then
+  eval "$(~/.local/bin/mise activate zsh)"
+fi
+
 # Erlang
 export KERL_CONFIGURE_OPTIONS="--disable-debug --without-javac"
 # Elixir: partition os_deps compile work by CPU cores / 2
@@ -97,12 +104,6 @@ alias gp='git push origin HEAD'
 alias gpf='git push --force-with-lease origin HEAD'
 alias gf='git pull origin HEAD'
 
-# Mise version manager
-if (( $+commands[mise] ))
-then
-  eval "$(~/.local/bin/mise activate zsh)"
-fi
-
 # Directory jumping
 if (( $+commands[zoxide] ))
 then
@@ -154,3 +155,7 @@ export PATH="$BUN_INSTALL/bin:$PATH"
 
 # Vite+ bin (https://viteplus.dev)
 [ -f "$HOME/.vite-plus/env" ] && . "$HOME/.vite-plus/env"
+
+
+# Added by Antigravity CLI installer
+export PATH="$HOME/.local/bin:$PATH"

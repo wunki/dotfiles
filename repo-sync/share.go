@@ -13,23 +13,24 @@ import (
 	"time"
 )
 
-var folderName = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
+// onlyPlain matches what needs no quoting in a shell command on the hub.
+var onlyPlain = regexp.MustCompile(`^[A-Za-z0-9._/-]+$`)
 
 func add(dir string) error {
 	repo, err := filepath.Abs(dir)
 	if err != nil {
 		return err
 	}
-	name := filepath.Base(repo)
+	name, place := filepath.Base(repo), placeBelowCode(repo)
 
 	// Check both sides before changing anything.
 	if err := waitForHub(); err != nil {
 		return err
 	}
-	if err := checkRepository(repo, name); err != nil {
+	if err := checkRepository(repo, place); err != nil {
 		return err
 	}
-	if err := checkNameIsFree(name); err != nil {
+	if err := checkNameIsFree(name, place); err != nil {
 		return err
 	}
 	if err := saveGlobalRules(); err != nil {
@@ -43,32 +44,43 @@ func add(dir string) error {
 	if _, err := writeStignore(repo); err != nil {
 		return err
 	}
-	if err := share(repo, name); err != nil {
+	if err := share(repo, name, place); err != nil {
 		return err
 	}
 	fmt.Printf("%s now syncs with %s.\n", name, hub)
 	return reportEnvFiles(repo)
 }
 
+// placeBelowCode returns where a repository goes below ~/Code on the hub, and on
+// every computer that joins: the same place as here. A repository from outside
+// ~/Code goes directly into it.
+func placeBelowCode(repo string) string {
+	place, err := filepath.Rel(filepath.Join(os.Getenv("HOME"), "Code"), repo)
+	if err != nil || place == "." || !filepath.IsLocal(place) {
+		return filepath.Base(repo)
+	}
+	return place
+}
+
 // checkRepository refuses what repo-sync can't share safely.
-func checkRepository(repo, name string) error {
+func checkRepository(repo, place string) error {
 	if info, err := os.Stat(filepath.Join(repo, ".git")); err != nil || !info.IsDir() {
 		return fmt.Errorf("%s is not the root of a git repository (linked worktrees can't sync)", repo)
 	}
-	if !folderName.MatchString(name) {
-		return fmt.Errorf("%q can't be a folder name on %s; use letters, digits, dot, dash or underscore", name, hub)
+	if !onlyPlain.MatchString(place) {
+		return fmt.Errorf("%q can't be a folder on %s; use letters, digits, dot, dash or underscore in every name", place, hub)
 	}
 	_, nested, err := wantedFiles(repo)
 	if err != nil {
 		return err
 	}
 	if len(nested) > 0 {
-		return fmt.Errorf("%s contains other repositories or submodules, which repo-sync can't sync: %s", name, strings.Join(nested, ", "))
+		return fmt.Errorf("%s contains other repositories or submodules, which repo-sync can't sync: %s", repo, strings.Join(nested, ", "))
 	}
 	return nil
 }
 
-func checkNameIsFree(name string) error {
+func checkNameIsFree(name, place string) error {
 	for _, side := range []struct {
 		where string
 		call  api
@@ -83,12 +95,12 @@ If another computer shares it, run "repo-sync join %s" to get it here.
 If an earlier add stopped halfway, run "repo-sync remove %s" and try again`, side.where, name, name, name)
 		}
 	}
-	existing, err := onHub(fmt.Sprintf(`ls -A "$HOME/Code/%s" 2>/dev/null || true`, name), "")
+	existing, err := onHub(fmt.Sprintf(`ls -A "$HOME/Code/%s" 2>/dev/null || true`, place), "")
 	if err != nil {
 		return err
 	}
 	if len(existing) > 0 {
-		return fmt.Errorf("~/Code/%s on %s already has files in it; move or delete them there first", name, hub)
+		return fmt.Errorf("~/Code/%s on %s already has files in it; move or delete them there first", place, hub)
 	}
 	return nil
 }
@@ -96,7 +108,7 @@ If an earlier add stopped halfway, run "repo-sync remove %s" and try again`, sid
 // share adds the folder to Syncthing here and then on the hub. The hub gets it
 // only after the first scan here is done. Until then another computer could
 // join, and would take the half-scanned repository for the whole one.
-func share(repo, name string) error {
+func share(repo, name, place string) error {
 	me, err := deviceID(localAPI)
 	if err != nil {
 		return err
@@ -120,7 +132,7 @@ func share(repo, name string) error {
 		err = localAPI("POST", "db/scan?folder="+url.QueryEscape(name), nil, nil)
 	}
 	if err == nil {
-		shared.Path, shared.MarkerName = "~/Code/"+name, "" // no .stignore there
+		shared.Path, shared.MarkerName = hubCode+place, "" // no .stignore there
 		err = hubAPI("POST", "config/folders", shared, nil)
 	}
 	if err != nil {
@@ -207,7 +219,7 @@ func remove(name string) error {
 	if err := unshare(name); err != nil {
 		return err
 	}
-	fmt.Printf("%s no longer syncs. Its files on %s are still in ~/Code/%s.\n", name, hub, name)
+	fmt.Printf("%s no longer syncs. Its files on %s are still there, and here too.\n", name, hub)
 	return nil
 }
 

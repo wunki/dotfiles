@@ -140,7 +140,7 @@ func startFakes(t *testing.T) (local, hub *fakeSyncthing) {
 // Files must not leave this computer before join has the ignore rules.
 func TestJoinSendsNothingBeforeTheRulesAreThere(t *testing.T) {
 	local, hub := startFakes(t)
-	hub.folders = []folder{{ID: "proj", Label: "proj" + managedLabel, Devices: []folderDevice{{DeviceID: "HUB"}, {DeviceID: "OTHER"}}}}
+	hub.folders = []folder{{ID: "proj", Label: "proj" + managedLabel, Path: "~/Code/proj", Devices: []folderDevice{{DeviceID: "HUB"}, {DeviceID: "OTHER"}}}}
 	repo := filepath.Join(os.Getenv("HOME"), "Code", "proj")
 	arrived := false
 	local.status = func() string {
@@ -177,7 +177,7 @@ func TestJoinSendsNothingBeforeTheRulesAreThere(t *testing.T) {
 func startJoinTest(t *testing.T) (local, hub *fakeSyncthing, repo string) {
 	t.Helper()
 	local, hub = startFakes(t)
-	hub.folders = []folder{{ID: "proj", Label: "proj" + managedLabel, Devices: []folderDevice{{DeviceID: "HUB"}}}}
+	hub.folders = []folder{{ID: "proj", Label: "proj" + managedLabel, Path: "~/Code/proj", Devices: []folderDevice{{DeviceID: "HUB"}}}}
 	repo = filepath.Join(os.Getenv("HOME"), "Code", "proj")
 	local.status = func() string {
 		git(".", "init", "-q", repo)
@@ -212,9 +212,50 @@ func TestJoinContinuesWhereItStopped(t *testing.T) {
 	}
 }
 
+func TestRepositoryHasTheSamePlaceOnEveryComputer(t *testing.T) {
+	local, hub := startFakes(t)
+	code := filepath.Join(os.Getenv("HOME"), "Code")
+	repo := filepath.Join(code, "group", "proj")
+	if _, err := git(".", "init", "-q", repo); err != nil {
+		t.Fatal(err)
+	}
+	if err := run([]string{"add", repo}); err != nil {
+		t.Fatal(err)
+	}
+	if hub.folders[0].ID != "proj" || hub.folders[0].Path != "~/Code/group/proj" {
+		t.Errorf("the hub has %s in %s", hub.folders[0].ID, hub.folders[0].Path)
+	}
+
+	// Now act as another computer, which has nothing yet.
+	local.folders = nil
+	if err := os.RemoveAll(code); err != nil {
+		t.Fatal(err)
+	}
+	local.status = func() string {
+		git(".", "init", "-q", repo)
+		return `{"state":"idle","globalFiles":1}`
+	}
+	if err := run([]string{"join", "proj"}); err != nil {
+		t.Fatal(err)
+	}
+	if local.folders[0].Path != repo {
+		t.Error("joined into", local.folders[0].Path)
+	}
+}
+
+func TestJoinStaysBelowCode(t *testing.T) {
+	for _, path := range []string{"~/Code/../.ssh", "~/Code/", "/etc", ""} {
+		local, hub, _ := startJoinTest(t)
+		hub.folders[0].Path = path
+		if err := run([]string{"join", "proj"}); err == nil || len(local.folders) != 0 {
+			t.Errorf("joined a folder that the hub keeps in %q: %v", path, err)
+		}
+	}
+}
+
 func TestJoinKeepsExistingFiles(t *testing.T) {
 	local, hub := startFakes(t)
-	hub.folders = []folder{{ID: "proj", Label: "proj" + managedLabel}}
+	hub.folders = []folder{{ID: "proj", Label: "proj" + managedLabel, Path: "~/Code/proj"}}
 	repo := filepath.Join(os.Getenv("HOME"), "Code", "proj")
 	os.MkdirAll(repo, 0o755)
 	os.WriteFile(filepath.Join(repo, "mine"), nil, 0o644)

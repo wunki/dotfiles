@@ -230,6 +230,8 @@ repo-sync status             # sync state, conflicts, and differences with Git
 repo-sync remove tonen       # stop syncing; the files stay on both sides
 ```
 
+A repository has the same place below `~/Code` on every computer: `~/Code/bitebottom/site` here is `~/Code/bitebottom/site` everywhere. One from outside `~/Code` goes directly into it. The other commands use only its own name, `site`, so two repositories with the same name can't both sync.
+
 `add` also changes three settings in the repository's own Git config, so that Git on two computers can share one `.git`: `core.checkStat`, `core.trustctime` and `gc.pruneExpire`. `remove` leaves those and `.stignore` in place. If another computer still shares the repository, don't delete its files on `sam`: that deletes them there too. To get it back, move the local copy away and run `repo-sync join`. If no computer shares it any more, move or delete its files on `sam`, then `add` it again.
 
 **Use a repository on one computer at a time**, coding agents included, and let `repo-sync status` reach 100% before you switch. `.git` syncs as ordinary files, so two computers that commit at the same moment can damage it. `sam` keeps replaced and deleted files in `.stversions` for 30 days.
@@ -247,7 +249,7 @@ The Mac needs Go, Tailscale, this repository, an `ssh sam` that works without a 
 ```bash
 make repo-sync               # build the tool and start the background job
 repo-sync setup              # connect Syncthing to sam
-repo-sync join tonen         # fetch a repository into ~/Code/tonen
+repo-sync join tonen         # fetch a repository into the same place below ~/Code
 ```
 
 `join` refuses a folder that already has files in it, so move an old clone away first. It sends no file contents from the new Mac until the repository is complete and its ignore rules are in place, so don't work in the folder before that. If it stops halfway, run it again. What Git ignores does not come along, so copy `.env` files and install packages yourself. Don't accept a shared folder in Syncthing's own page: nothing filters ignored files there.

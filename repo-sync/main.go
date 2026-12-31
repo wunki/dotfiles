@@ -21,7 +21,8 @@ const (
 
   setup           Connect Syncthing on this computer to ` + hub + `.
   add [PATH]      Sync a repository through ` + hub + `.
-  join NAME       Fetch a repository that another computer added, into ~/Code.
+  join NAME       Fetch a repository that another computer added, into the same
+                  place below ~/Code.
   status          Show sync state, and compare it with what git tracks.
   refresh         Rebuild all ignore rules now. Run it after changing your
                   global gitignore; .gitignore changes need nothing.

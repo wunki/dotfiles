@@ -18,7 +18,8 @@ import (
 // continues.
 const joining = "receiveonly"
 
-// join fetches a repository that another computer shares into ~/Code.
+// join fetches a repository that another computer shares, into the same place
+// below ~/Code as there.
 func join(name string) error {
 	if err := waitForHub(); err != nil {
 		return err
@@ -34,7 +35,12 @@ func join(name string) error {
 	if err != nil {
 		return err
 	}
-	repo := filepath.Join(os.Getenv("HOME"), "Code", name)
+	// The hub names this place, so make sure that it can't be anywhere else.
+	place, ok := strings.CutPrefix(there.Path, hubCode)
+	if !ok || !filepath.IsLocal(place) {
+		return fmt.Errorf("%s has %s in %q, which is not below ~/Code", hub, name, there.Path)
+	}
+	repo := filepath.Join(os.Getenv("HOME"), "Code", place)
 	switch {
 	case here == nil:
 		if err := startJoin(*there, repo); err != nil {
@@ -67,7 +73,7 @@ func join(name string) error {
 
 // startOver explains the way out when running join again can't help.
 func startOver(name, reason string) error {
-	return fmt.Errorf("%s: %s. Run \"repo-sync remove %s\", move ~/Code/%s away if it is still there, and join again", name, reason, name, name)
+	return fmt.Errorf("%s: %s. Run \"repo-sync remove %s\", move its folder away if it is still there, and join again", name, reason, name)
 }
 
 func notShared(name string) error {

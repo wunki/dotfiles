@@ -3,7 +3,10 @@ package main
 import (
 	"bytes"
 	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
+	"encoding/pem"
 	"encoding/xml"
 	"errors"
 	"fmt"
@@ -37,20 +40,12 @@ type folder struct {
 	MarkerName string `json:"markerName,omitempty"`
 }
 
-// Labels tell repo-sync's folders from others, and record that the user chose
-// --plain. Nothing inside the repository could: "git clean -x" deletes it.
-const (
-	managedLabel = " (repo-sync)"
-	plainLabel   = " (repo-sync --plain)"
-)
+// managedLabel ends the label of every folder that repo-sync added. Nothing
+// inside the repository could mark it: "git clean -x" deletes it.
+const managedLabel = " (repo-sync)"
 
-func (f folder) managed() bool {
-	return strings.HasSuffix(f.Label, managedLabel) || strings.HasSuffix(f.Label, plainLabel)
-}
-
-func (f folder) encrypted() bool {
-	return slices.ContainsFunc(f.Devices, func(d folderDevice) bool { return d.EncryptionPassword != "" })
-}
+// encryptedType makes the hub store a folder without being able to read it.
+const encryptedType = "receiveencrypted"
 
 // api sends one request to a Syncthing instance. body and reply may be nil.
 type api func(method, path string, body, reply any) error
@@ -68,7 +63,7 @@ func managedFolders(call api) ([]folder, error) {
 	if err := call("GET", "config/folders", nil, &folders); err != nil {
 		return nil, err
 	}
-	return slices.DeleteFunc(folders, func(f folder) bool { return !f.managed() }), nil
+	return slices.DeleteFunc(folders, func(f folder) bool { return !strings.HasSuffix(f.Label, managedLabel) }), nil
 }
 
 func findManaged(call api, id string) (*folder, error) {
@@ -85,8 +80,9 @@ func findManaged(call api, id string) (*folder, error) {
 
 // localConfig is the part of Syncthing's config.xml that reaches its API.
 type localConfig struct {
-	Address string `xml:"gui>address"`
-	APIKey  string `xml:"gui>apikey"`
+	Address string
+	APIKey  string
+	Cert    []byte // Syncthing's own certificate when the API needs https, else empty
 }
 
 func readLocalConfig() (localConfig, error) {
@@ -100,13 +96,23 @@ func readLocalConfig() (localConfig, error) {
 		if err != nil {
 			return localConfig{}, err
 		}
-		var config localConfig
-		if err := xml.Unmarshal(text, &config); err != nil {
+		var parsed struct {
+			GUI struct {
+				TLS     bool   `xml:"tls,attr"`
+				Address string `xml:"address"`
+				APIKey  string `xml:"apikey"`
+			} `xml:"gui"`
+		}
+		if err := xml.Unmarshal(text, &parsed); err != nil {
 			return localConfig{}, fmt.Errorf("read %s: %w", file, err)
 		}
-		return config, nil
+		config := localConfig{Address: parsed.GUI.Address, APIKey: parsed.GUI.APIKey}
+		if parsed.GUI.TLS {
+			config.Cert, err = os.ReadFile(filepath.Join(home, dir, "https-cert.pem"))
+		}
+		return config, err
 	}
-	return localConfig{}, errors.New("Syncthing has no config on this computer; install and start it first")
+	return localConfig{}, errors.New("Syncthing has not run on this computer yet; see \"repo-sync setup\"")
 }
 
 func localAPI(method, path string, body, reply any) error {
@@ -122,12 +128,20 @@ func localAPI(method, path string, body, reply any) error {
 		}
 		payload = bytes.NewReader(text)
 	}
-	request, err := http.NewRequest(method, "http://"+config.Address+"/rest/"+path, payload)
+	client := http.Client{Timeout: 10 * time.Minute} // a scan answers when it is done
+	scheme := "http://"
+	if config.Cert != nil {
+		scheme = "https://"
+		if client.Transport, err = trustOnly(config.Cert); err != nil {
+			return err
+		}
+		defer client.CloseIdleConnections()
+	}
+	request, err := http.NewRequest(method, scheme+config.Address+"/rest/"+path, payload)
 	if err != nil {
 		return err
 	}
 	request.Header.Set("X-API-Key", config.APIKey)
-	client := http.Client{Timeout: 10 * time.Minute} // a scan answers when it is done
 	response, err := client.Do(request)
 	if err != nil {
 		return fmt.Errorf("local Syncthing does not answer: %w", err)
@@ -141,6 +155,25 @@ func localAPI(method, path string, body, reply any) error {
 		return fmt.Errorf("local Syncthing refused %s %s: %s: %s", method, path, response.Status, bytes.TrimSpace(text))
 	}
 	return decode(text, reply)
+}
+
+// trustOnly accepts one self-signed certificate, whatever name it carries, so
+// that only the real Syncthing gets the API key.
+func trustOnly(certificate []byte) (*http.Transport, error) {
+	block, _ := pem.Decode(certificate)
+	if block == nil {
+		return nil, errors.New("Syncthing's https-cert.pem holds no certificate")
+	}
+	parsed, err := x509.ParseCertificate(block.Bytes)
+	if err != nil {
+		return nil, fmt.Errorf("read Syncthing's https-cert.pem: %w", err)
+	}
+	if len(parsed.DNSNames) == 0 {
+		return nil, errors.New("Syncthing's https-cert.pem names no computer")
+	}
+	pool := x509.NewCertPool()
+	pool.AddCert(parsed)
+	return &http.Transport{TLSClientConfig: &tls.Config{RootCAs: pool, ServerName: parsed.DNSNames[0]}}, nil
 }
 
 func decode(text []byte, reply any) error {
@@ -191,30 +224,76 @@ curl -sS --fail-with-body -X %s -H "@$header" --unix-socket "$state/gui.sock" %s
 }
 
 // encryptionPassword returns the one password shared by all encrypted
-// repositories, creating it in the macOS Keychain the first time.
+// repositories. The first computer creates it in the macOS Keychain, and every
+// other one asks for it.
 func encryptionPassword() (string, error) {
-	find := func() (string, error) {
-		out, err := exec.Command("security", "find-generic-password", "-s", keychainItem, "-w").Output()
-		return strings.TrimSpace(string(out)), err
+	password, err := keychainPassword()
+	if password != "" || err != nil {
+		return password, err
 	}
-	password, err := find()
-	if err == nil {
-		return password, nil
+	exists, err := passwordExists()
+	if err != nil {
+		return "", err
 	}
-	if exit, ok := errors.AsType[*exec.ExitError](err); !ok || exit.ExitCode() != 44 { // 44 means that the item does not exist
-		return "", fmt.Errorf("read %s from the Keychain: %w", keychainItem, err)
-	}
-	password = rand.Text() + rand.Text()
-	// "security -i" reads the command from stdin, which keeps the password out
+	// Either way, security gets the password through stdin, which keeps it out
 	// of the process list.
-	create := exec.Command("security", "-i")
-	create.Stdin = strings.NewReader(fmt.Sprintf("add-generic-password -a repo-sync -s %s -w %s\n", keychainItem, password))
+	var create *exec.Cmd
+	if exists {
+		fmt.Printf(`This computer needs the encryption password. On a computer that has it, run:
+  security find-generic-password -s %s -w
+and paste the result here, twice. If no computer has one, enter a new long password.
+`, keychainItem)
+		create = exec.Command("security", "add-generic-password", "-a", "repo-sync", "-s", keychainItem, "-w")
+		create.Stdin, create.Stdout = os.Stdin, os.Stdout
+	} else {
+		create = exec.Command("security", "-i")
+		create.Stdin = strings.NewReader(fmt.Sprintf("add-generic-password -a repo-sync -s %s -w %s\n", keychainItem, rand.Text()+rand.Text()))
+	}
+	create.Stderr = os.Stderr
 	if err := create.Run(); err != nil {
 		return "", fmt.Errorf("store %s in the Keychain: %w", keychainItem, err)
 	}
-	if stored, err := find(); err != nil || stored != password {
-		return "", fmt.Errorf("store %s in the Keychain: it did not read back", keychainItem)
+	password, err = keychainPassword()
+	if err == nil && password == "" {
+		err = fmt.Errorf("store %s in the Keychain: it is not there afterwards", keychainItem)
 	}
-	fmt.Printf("Created an encryption password in the Keychain, named %s.\n", keychainItem)
+	if err == nil && !exists {
+		fmt.Printf("Created an encryption password in the Keychain, named %s.\n", keychainItem)
+	}
+	return password, err
+}
+
+// keychainPassword returns "" when the Keychain has no password yet. A stored
+// empty password is an error, because Syncthing takes it for "don't encrypt".
+func keychainPassword() (string, error) {
+	cmd := exec.Command("security", "find-generic-password", "-s", keychainItem, "-w")
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if exit, ok := errors.AsType[*exec.ExitError](err); ok && exit.ExitCode() == 44 { // no such item
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("read %s from the Keychain: %w: %s", keychainItem, err, bytes.TrimSpace(stderr.Bytes()))
+	}
+	password := strings.TrimSpace(string(out))
+	if password == "" {
+		return "", fmt.Errorf("the password %[1]s in the Keychain is empty; delete it with \"security delete-generic-password -s %[1]s\" and try again", keychainItem)
+	}
 	return password, nil
+}
+
+// passwordExists reports whether another computer may already have the
+// password: one is set up besides this one and the hub, or the hub stores an
+// encrypted repository.
+func passwordExists() (bool, error) {
+	var devices []device
+	if err := hubAPI("GET", "config/devices", nil, &devices); err != nil {
+		return false, err
+	}
+	folders, err := managedFolders(hubAPI)
+	if err != nil {
+		return false, err
+	}
+	return len(devices) > 2 || slices.ContainsFunc(folders, func(f folder) bool { return f.Type == encryptedType }), nil
 }

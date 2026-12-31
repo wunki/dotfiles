@@ -16,14 +16,14 @@ import (
 
 const (
 	hub = "sam"
-	// Repositories of this GitHub owner are stored encrypted on the hub.
-	encryptedOwner = "workera-ai"
 
 	usage = `Usage: repo-sync <command>
 
-  add [--encrypted|--plain] [PATH]
-                  Sync a repository through ` + hub + `. Repositories of
-                  ` + encryptedOwner + ` are encrypted there unless you say --plain.
+  setup           Connect Syncthing on this computer to ` + hub + `.
+  add [--encrypted] [PATH]
+                  Sync a repository through ` + hub + `, which can read it unless
+                  you say --encrypted.
+  join NAME       Fetch a repository that another computer added, into ~/Code.
   status          Show sync state, and compare it with what git tracks.
   refresh         Rebuild all ignore rules now. Run it after changing your
                   global gitignore; .gitignore changes need nothing.
@@ -45,8 +45,12 @@ func run(args []string) error {
 	}
 	command, args := args[0], args[1:]
 	switch {
+	case command == "setup" && len(args) == 0:
+		return setup()
 	case command == "add":
 		return add(args)
+	case command == "join" && len(args) == 1:
+		return join(args[0])
 	case command == "remove" && len(args) == 1:
 		return remove(args[0])
 	case command == "status" && len(args) == 0:

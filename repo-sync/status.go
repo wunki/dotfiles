@@ -13,8 +13,12 @@ import (
 )
 
 type folderState struct {
-	State string `json:"state"`
-	Error string `json:"error"`
+	State       string `json:"state"`
+	Error       string `json:"error"`
+	GlobalFiles int    `json:"globalFiles"`
+	NeedItems   int    `json:"needTotalItems"`
+	NeedBytes   int    `json:"needBytes"`
+	ChangedHere int    `json:"receiveOnlyTotalItems"` // only while joining
 }
 
 type treeEntry struct {
@@ -44,32 +48,32 @@ func syncedFiles(id string) (map[string]bool, error) {
 	return files, nil
 }
 
-func status() error {
-	var devices []struct {
-		DeviceID string `json:"deviceID"`
-		Name     string `json:"name"`
-	}
+// hubConnection returns the hub's device ID and whether it is connected.
+func hubConnection() (id string, connected bool, err error) {
+	var devices []device
 	if err := localAPI("GET", "config/devices", nil, &devices); err != nil {
-		return err
+		return "", false, err
 	}
-	hubID := ""
-	for _, d := range devices {
-		if d.Name == hub {
-			hubID = d.DeviceID
-		}
+	i := slices.IndexFunc(devices, func(d device) bool { return d.Name == hub })
+	if i < 0 {
+		return "", false, fmt.Errorf("Syncthing on this computer does not know %s; run \"repo-sync setup\"", hub)
 	}
-	if hubID == "" {
-		return fmt.Errorf("Syncthing on this computer does not know a device named %s", hub)
-	}
-	var connections struct {
+	id = devices[i].DeviceID
+	var reply struct {
 		Connections map[string]struct {
 			Connected bool `json:"connected"`
 		} `json:"connections"`
 	}
-	if err := localAPI("GET", "system/connections", nil, &connections); err != nil {
+	err = localAPI("GET", "system/connections", nil, &reply)
+	return id, reply.Connections[id].Connected, err
+}
+
+func status() error {
+	hubID, connected, err := hubConnection()
+	if err != nil {
 		return err
 	}
-	if connections.Connections[hubID].Connected {
+	if connected {
 		fmt.Println(hub + ": connected")
 	} else {
 		fmt.Println(hub + ": NOT CONNECTED")
@@ -106,12 +110,9 @@ func folderStatus(f folder, hubID string) error {
 		fmt.Println("  error:", state.Error)
 	}
 
-	encrypt, err := hasEncryptedOwner(f.Path)
-	if err != nil {
-		return err
-	}
-	if encrypt && !f.encrypted() && !strings.HasSuffix(f.Label, plainLabel) {
-		fmt.Printf("  %s can read it, but it has a %s remote; remove it, delete it there and add it again\n", hub, encryptedOwner)
+	if f.Type == joining {
+		fmt.Printf("  has not finished joining; don't work in it yet, and run \"repo-sync join %s\"\n", f.ID)
+		return nil
 	}
 	wanted, nested, err := wantedFiles(f.Path)
 	if err != nil {

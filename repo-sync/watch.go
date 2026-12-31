@@ -20,8 +20,8 @@ func refresh(needed func(folder) bool) error {
 	}
 	var failures []error
 	for _, f := range folders {
-		if !needed(f) {
-			continue
+		if f.Type == joining || !needed(f) {
+			continue // join writes the rules once it has all of them
 		}
 		if err := refreshFolder(f); err != nil {
 			failures = append(failures, fmt.Errorf("refresh %s: %w", f.ID, err))

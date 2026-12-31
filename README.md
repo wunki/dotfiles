@@ -97,7 +97,7 @@ make pi
 # Scripts in ~/.local/bin
 make bin
 
-# Shared repositories (needs Go and a running Syncthing; not part of `make`)
+# Shared repositories (needs Go; see below; not part of `make`)
 make repo-sync
 ```
 
@@ -219,19 +219,31 @@ repo-sync status             # sync state, conflicts, and differences with Git
 repo-sync remove tonen       # stop syncing; the files stay on both sides
 ```
 
-`add` also changes three settings in the repository's own Git config, so that Git on two computers can share one `.git`: `core.checkStat`, `core.trustctime` and `gc.pruneExpire`. `remove` leaves those and `.stignore` in place. To add the repository again, first move or delete its files on `sam`.
+`add` also changes three settings in the repository's own Git config, so that Git on two computers can share one `.git`: `core.checkStat`, `core.trustctime` and `gc.pruneExpire`. `remove` leaves those and `.stignore` in place. If another computer still shares the repository, don't delete its files on `sam`: that deletes them there too. To get it back, move the local copy away and run `repo-sync join`. If no computer shares it any more, move or delete its files on `sam`, then `add` it again.
 
 **Use a repository on one computer at a time**, coding agents included, and let `repo-sync status` reach 100% before you switch. `.git` syncs as ordinary files, so two computers that commit at the same moment can damage it. `sam` keeps replaced and deleted files in `.stversions` for 30 days.
 
 What Git ignores stays local. That includes most `.env` files, and `repo-sync add` lists the ones it leaves behind. Syncthing reads ignore rules differently from Git, so `repo-sync` writes a `.stignore` from every `.gitignore` in the repository. A background job rewrites it when a `.gitignore` changes, here or on another computer, and logs to `~/Library/Logs/repo-sync.log`. When `.stignore` is deleted, for example by `git clean -x`, Syncthing stops until the job has restored it. A file that reached `sam` before a rule ignored it stays there until you delete it. After a change to the global gitignore, run `repo-sync refresh`.
 
-A repository with a `workera-ai` remote is encrypted on `sam`, which can store it but not read it. The password is in the macOS Keychain as `repo-sync-encryption`; every computer that shares an encrypted repository needs the same one. `--plain` and `--encrypted` override the choice for one repository. `add` makes that choice once; if you add a `workera-ai` remote later, `status` warns that `sam` can read the repository.
+`sam` can read what you add. With `repo-sync add --encrypted`, it stores the repository without being able to read it. The password is in the macOS Keychain as `repo-sync-encryption`, and every other computer asks for it the first time it needs it. This protects the files on `sam`, but any program on my Tailscale network can read the password from a Mac's admin page.
 
-`repo-sync` can't join a repository that another computer already shares, and `add` refuses repositories with submodules or other repositories inside. One that you clone inside later stops syncing within seconds, and `status` names it, but files sent before that stay on `sam`, even ones its own `.gitignore` ignores. Don't accept a shared folder in Syncthing's own page: nothing filters ignored files there.
+`add` refuses repositories with submodules or other repositories inside. One that you clone inside later stops syncing within seconds, and `status` names it, but files sent before that stay on `sam`, even ones its own `.gitignore` ignores.
+
+### Another Mac
+
+The Mac needs Go, Tailscale, this repository, an `ssh sam` that works without a password prompt, and Syncthing. Install the [Syncthing app](https://github.com/syncthing/syncthing-macos/releases), open it, and let it start at login. Homebrew's `syncthing` service works too.
+
+```bash
+make repo-sync               # build the tool and start the background job
+repo-sync setup              # connect Syncthing to sam
+repo-sync join tonen         # fetch a repository into ~/Code/tonen
+```
+
+`join` refuses a folder that already has files in it, so move an old clone away first. It sends no file contents from the new Mac until the repository is complete and its ignore rules are in place, so don't work in the folder before that. If it stops halfway, run it again. What Git ignores does not come along, so copy `.env` files and install packages yourself. Don't accept a shared folder in Syncthing's own page: nothing filters ignored files there.
 
 ### Syncthing settings
 
-`make repo-sync` does not configure Syncthing. Each computer needs these settings, and `sam` as a device with that exact name:
+`repo-sync setup` applies these settings on a Mac and adds that Mac to `sam`. On `sam` itself they are set by hand:
 
 | Setting | Value | Reason |
 | --- | --- | --- |
@@ -243,11 +255,15 @@ A repository with a `workera-ai` remote is encrypted on `sam`, which can store i
 | Folder default `pullerDelayS` | `0.1` | Fetches a change after 0.1 seconds, not 1 |
 | Folder default versioning, on `sam` only | Staggered, 30 days | Keeps replaced and deleted files in `.stversions` |
 
-The admin page on `sam` is a private socket. To open it at `http://127.0.0.1:8385`, forward a port:
+### Admin pages
+
+Every device on my Tailscale network can open Syncthing's admin page at `https://<computer>.<tailnet>.ts.net:8384`, without a password. The normal https port stays free for websites. On `sam` the page is a private socket, served with:
 
 ```bash
-ssh -N -L 8385:/home/petar/.local/state/syncthing/gui.sock sam
+sudo tailscale serve --bg --https=8384 unix:/home/petar/.local/state/syncthing/gui.sock
 ```
+
+On a Mac, `repo-sync setup` does this. If Tailscale refuses, an administrator has to run `sudo tailscale set --operator=<user>` once, and then `repo-sync setup` again.
 
 ## Neovim URL handler
 

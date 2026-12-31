@@ -5,3 +5,6 @@
 /lazygit/state.yml
 /gnome-shell/application-shortcuts@wunki/schemas/gschemas.compiled
 /repo-sync/repo-sync
+/.secrets-staging/
+.DS_Store
+*.log

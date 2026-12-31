@@ -4,6 +4,9 @@ fish_read_history
 fish_variables*
 secrets.fish
 
+# Fisher's own list of the plugin files it installed on this computer.
+/fisher_records
+
 # Fisher manages these directories.
 /functions/*
 /conf.d/*

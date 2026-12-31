@@ -6,6 +6,6 @@
 
 	# Where repositories go, on the Macs and on the server. Subfolders stay the
 	# same. To put one repository somewhere else, name the place yourself:
-	#   repo-sync add ~/Notes ~/notes
+	#   repo-sync add ~/Work/site ~/work/site
 	folder = ~/Code
 	hubFolder = ~/code

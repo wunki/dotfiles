@@ -233,8 +233,8 @@ repo-sync remove tonen       # stop syncing; the files stay on both sides
 [`repo-sync/config`](repo-sync/config) sets the server and the default folders: `~/Code` on the Macs and `~/code` on `sam`. Subfolders stay the same, so `~/Code/bitebottom/site` becomes `~/code/bitebottom/site` on `sam`. A repository from outside `~/Code` goes directly into `~/code`. To put one repository somewhere else, name the place:
 
 ```bash
-repo-sync add ~/Notes ~/notes    # here ~/Notes, on sam ~/notes
-repo-sync join Notes ~/Notes     # on another Mac
+repo-sync add ~/Work/site ~/work/site   # here ~/Work/site, on sam ~/work/site
+repo-sync join site ~/Work/site         # on another Mac
 ```
 
 The folders only decide where new repositories go; the ones that already sync stay where they are. The other commands use only a repository's own name, such as `site`, so two with the same name can't both sync.
@@ -248,6 +248,8 @@ What Git ignores stays local. That includes most `.env` files, and `repo-sync ad
 Tailscale and Syncthing encrypt everything on its way. `sam` stores the repositories as ordinary files, so whoever gets into `sam` can read them.
 
 `add` refuses repositories with submodules or other repositories inside. One that you clone inside later stops syncing within seconds, and `status` names it, but files sent before that stay on `sam`, even ones its own `.gitignore` ignores.
+
+`repo-sync` is only for Git repositories. My notes in `~/Notes` are a plain Syncthing folder, shared through `sam` as `~/notes`. Nothing in it is ignored except files that macOS and Emacs make for one computer, and `repo-sync status` doesn't show it; Syncthing's own page does.
 
 ### Another Mac
 

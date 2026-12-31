@@ -4,14 +4,16 @@ import (
 	"bytes"
 	"crypto/rand"
 	"encoding/json"
+	"encoding/xml"
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
@@ -31,35 +33,86 @@ type folder struct {
 	Path    string         `json:"path"`
 	Type    string         `json:"type,omitempty"`
 	Devices []folderDevice `json:"devices"`
+	// Syncthing stops a folder when its marker is missing.
+	MarkerName string `json:"markerName,omitempty"`
 }
 
-type systemStatus struct {
-	MyID string `json:"myID"`
+// Labels tell repo-sync's folders from others, and record that the user chose
+// --plain. Nothing inside the repository could: "git clean -x" deletes it.
+const (
+	managedLabel = " (repo-sync)"
+	plainLabel   = " (repo-sync --plain)"
+)
+
+func (f folder) managed() bool {
+	return strings.HasSuffix(f.Label, managedLabel) || strings.HasSuffix(f.Label, plainLabel)
+}
+
+func (f folder) encrypted() bool {
+	return slices.ContainsFunc(f.Devices, func(d folderDevice) bool { return d.EncryptionPassword != "" })
 }
 
 // api sends one request to a Syncthing instance. body and reply may be nil.
 type api func(method, path string, body, reply any) error
 
-var apiKey = regexp.MustCompile(`<apikey>(.*?)</apikey>`)
+func deviceID(call api) (string, error) {
+	var status struct {
+		MyID string `json:"myID"`
+	}
+	err := call("GET", "system/status", nil, &status)
+	return status.MyID, err
+}
 
-func localConfig() (string, error) {
+func managedFolders(call api) ([]folder, error) {
+	var folders []folder
+	if err := call("GET", "config/folders", nil, &folders); err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(folders, func(f folder) bool { return !f.managed() }), nil
+}
+
+func findManaged(call api, id string) (*folder, error) {
+	folders, err := managedFolders(call)
+	if err != nil {
+		return nil, err
+	}
+	i := slices.IndexFunc(folders, func(f folder) bool { return f.ID == id })
+	if i < 0 {
+		return nil, nil
+	}
+	return &folders[i], nil
+}
+
+// localConfig is the part of Syncthing's config.xml that reaches its API.
+type localConfig struct {
+	Address string `xml:"gui>address"`
+	APIKey  string `xml:"gui>apikey"`
+}
+
+func readLocalConfig() (localConfig, error) {
 	home := os.Getenv("HOME")
 	for _, dir := range []string{"Library/Application Support/Syncthing", ".local/state/syncthing", ".config/syncthing"} {
-		if text, err := os.ReadFile(filepath.Join(home, dir, "config.xml")); err == nil {
-			return string(text), nil
+		file := filepath.Join(home, dir, "config.xml")
+		text, err := os.ReadFile(file)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
 		}
+		if err != nil {
+			return localConfig{}, err
+		}
+		var config localConfig
+		if err := xml.Unmarshal(text, &config); err != nil {
+			return localConfig{}, fmt.Errorf("read %s: %w", file, err)
+		}
+		return config, nil
 	}
-	return "", errors.New("Syncthing has no config on this computer; install and start it first")
+	return localConfig{}, errors.New("Syncthing has no config on this computer; install and start it first")
 }
 
 func localAPI(method, path string, body, reply any) error {
-	config, err := localConfig()
+	config, err := readLocalConfig()
 	if err != nil {
 		return err
-	}
-	key := apiKey.FindStringSubmatch(config)
-	if key == nil {
-		return errors.New("the local Syncthing config has no API key")
 	}
 	var payload io.Reader
 	if body != nil {
@@ -69,12 +122,12 @@ func localAPI(method, path string, body, reply any) error {
 		}
 		payload = bytes.NewReader(text)
 	}
-	request, err := http.NewRequest(method, "http://127.0.0.1:8384/rest/"+path, payload)
+	request, err := http.NewRequest(method, "http://"+config.Address+"/rest/"+path, payload)
 	if err != nil {
 		return err
 	}
-	request.Header.Set("X-API-Key", key[1])
-	client := http.Client{Timeout: 90 * time.Second} // longer than the event wait in watch
+	request.Header.Set("X-API-Key", config.APIKey)
+	client := http.Client{Timeout: 10 * time.Minute} // a scan answers when it is done
 	response, err := client.Do(request)
 	if err != nil {
 		return fmt.Errorf("local Syncthing does not answer: %w", err)
@@ -148,8 +201,7 @@ func encryptionPassword() (string, error) {
 	if err == nil {
 		return password, nil
 	}
-	var exit *exec.ExitError
-	if !errors.As(err, &exit) || exit.ExitCode() != 44 { // 44 means that the item does not exist
+	if exit, ok := errors.AsType[*exec.ExitError](err); !ok || exit.ExitCode() != 44 { // 44 means that the item does not exist
 		return "", fmt.Errorf("read %s from the Keychain: %w", keychainItem, err)
 	}
 	password = rand.Text() + rand.Text()

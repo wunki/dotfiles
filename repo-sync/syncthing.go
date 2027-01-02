@@ -180,11 +180,12 @@ func decode(text []byte, reply any) error {
 func onHub(script, stdin string) ([]byte, error) {
 	cmd := exec.Command("ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", hub, "sh -c "+shellQuote(script))
 	cmd.Stdin = strings.NewReader(stdin)
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
+	// Show messages right away: Tailscale can ask for a sign-in through a link,
+	// and ssh then waits until you have opened it.
+	cmd.Stderr = os.Stderr
 	out, err := cmd.Output()
 	if err != nil {
-		return nil, fmt.Errorf("command on %s: %w: %s%s", hub, err, bytes.TrimSpace(stderr.Bytes()), bytes.TrimSpace(out))
+		return nil, fmt.Errorf("command on %s: %w: %s", hub, err, bytes.TrimSpace(out))
 	}
 	return out, nil
 }

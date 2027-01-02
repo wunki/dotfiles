@@ -495,3 +495,39 @@ func TestLocalAPITrustsOnlySyncthingsCertificate(t *testing.T) {
 		t.Error("sent the API key to a server with another certificate")
 	}
 }
+
+// Tailscale can hold an ssh connection until you sign in through a link that
+// ssh prints. Without the link, repo-sync would seem to hang.
+func TestSignInLinkIsShownWhileTheHubWaits(t *testing.T) {
+	startFakes(t)
+	bin, _, _ := strings.Cut(os.Getenv("PATH"), ":")
+	ssh, signedIn := filepath.Join(bin, "ssh"), filepath.Join(bin, "signed-in")
+	script := "#!/bin/sh\necho 'To authenticate, visit: LINK' >&2\nwhile [ ! -e " + signedIn + " ]; do sleep 0.05; done\necho connected\n"
+	if err := os.WriteFile(ssh, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	shown, screen, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func(stderr *os.File) { os.Stderr = stderr }(os.Stderr)
+	os.Stderr = screen
+	shown.SetReadDeadline(time.Now().Add(5 * time.Second))
+
+	done := make(chan string, 1)
+	go func() {
+		out, err := onHub("true", "")
+		done <- fmt.Sprint(string(out), err)
+	}()
+	text := make([]byte, 100)
+	n, err := shown.Read(text)
+	if err != nil || !strings.Contains(string(text[:n]), "LINK") {
+		t.Errorf("the link was not shown while ssh waited: %q, %v", text[:n], err)
+	}
+	if err := os.WriteFile(signedIn, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := <-done; got != "connected\n<nil>" {
+		t.Errorf("after signing in: %q", got)
+	}
+}
